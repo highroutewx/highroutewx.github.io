@@ -71,7 +71,7 @@ Where US and Canadian data meet, blend them at the border, as Snow Stake does be
 ## Storage and servers
 
 - Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
-- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It may run on a separate Cloudflare account for High Route (allowed as a separate app; check Cloudflare's terms that start January 15, 2027).
+- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: decide at stage 2.
 
 ## Avalanche hazard on routes
 
