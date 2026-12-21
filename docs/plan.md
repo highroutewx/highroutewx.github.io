@@ -118,3 +118,15 @@ Optional, as in Snow Stake's offline plan:
 Importing a route works offline: the file (for example a GeoJSON exported from CalTopo on the phone, or KML or GPX) is read on the phone. Lines become the route; CalTopo markers are offered as waypoints. Where the route lies inside downloaded map regions, its trip forecast, pace and hazard flags are worked out offline from that stored data. Elsewhere it is saved and shown with what the file holds, and its trip package downloads at the next connection (the app says so).
 
 Live items show their last values offline, with their time ("Warnings as of 6:40 AM"): warnings, stations, lightning strikes. The radar loop is not available offline.
+
+## Home screen widget (Android app)
+
+Built after stage 2, once the spot forecast exists.
+
+- Small (2×1): current temperature, wind with direction, a conditions icon, and a badge when an NWS or Canadian warning covers the spot.
+- Medium (4×2): the same, plus a simple forecast: the next 24 hours in 3-hour steps, or 5 days. Each step shows temperature and precipitation colored by type (rain, snow, mix), with a lightning symbol for thunderstorm risk.
+- Each widget follows one spot, chosen when it is added: the current location, a saved place, or the start of a saved route. Several widgets can follow different spots.
+- Tapping it opens High Route at that spot's full forecast.
+- Conditions refresh about every 30 minutes (Android's shortest widget interval), the forecast after each new forecast run; a few KB each time.
+- Without a connection it keeps the last values and shows their time.
+- Android only: part of the app; the website has no widget.
