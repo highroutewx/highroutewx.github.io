@@ -115,4 +115,6 @@ Optional, as in Snow Stake's offline plan:
 - Map regions: our own forecast layers (precipitation and type, temperature, wind, lightning probability) for chosen regions, with Wi-Fi-only and once- or twice-a-day settings, plus the base map and terrain. Convective and hail outlooks are small and can be kept too.
 - Spot forecasts for saved places.
 
+Importing a route works offline: the file (for example a GeoJSON exported from CalTopo on the phone, or KML or GPX) is read on the phone. Lines become the route; CalTopo markers are offered as waypoints. Where the route lies inside downloaded map regions, its trip forecast, pace and hazard flags are worked out offline from that stored data. Elsewhere it is saved and shown with what the file holds, and its trip package downloads at the next connection (the app says so).
+
 Live items show their last values offline, with their time ("Warnings as of 6:40 AM"): warnings, stations, lightning strikes. The radar loop is not available offline.
