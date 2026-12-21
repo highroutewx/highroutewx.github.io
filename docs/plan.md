@@ -1,0 +1,83 @@
+# High Route: plan
+
+Agreed in December 2026. Nothing built yet.
+
+## Decisions
+
+- Name High Route. Symbol: the Snow Stake mountain, in green.
+- Covers the US and Canada.
+- A website and an Android app, built like Snow Stake's: the app shows the website full screen. Offline use, if added, is for the app only (see Snow Stake's docs/offline-app-plan.md).
+- Its own GitHub organization, highroutewx: the site is https://highroutewx.github.io/. It can read Snow Stake's published files directly (GitHub Pages allows any site to read them).
+- Built in four stages, each usable on its own:
+  1. Conditions map: radar, warnings, stations, lightning
+  2. Forecast overlays and the spot forecast
+  3. Route planner
+  4. Hazard flags, including avalanche
+
+## The two tools, as the user described them
+
+### 1. Weather map
+Snow Stake's base maps, without ski runs.
+
+Forecast mode:
+- Overlays for precipitation (separate color scales for rain, snow and mix), wind (with direction indicators), temperature, lightning probability and hail probability, with Snow Stake's style of time selection.
+- Convective outlooks.
+
+Conditions mode:
+- Current temperature; lightning risk with strikes; areas of hail.
+- Radar loop with the usual time and playback controls.
+- Recent rain and snowfall (snowfall from Snow Stake's existing layer).
+- NWS (and Canadian) warnings: clicking a warning area shows its text in a popup.
+- Weather stations: temperature, wind and current conditions; clicking a station shows more.
+
+In either mode:
+- Avalanche forecasts: clicking shows a small popup with the danger by elevation band and the top two or three problems of the day with their danger roses.
+- Right click (long press on phones): a spot forecast like Snow Stake's, adding rain, mix, lightning and hail.
+
+### 2. Route planner
+- Draw a route (with an option to snap to roads and trails) or import one (KML, GPX, GeoJSON).
+- Waypoints with arrival and departure times (departure only at the start, arrival only at the end).
+- Forecast along the route: the traveler moves along the line and waits at each waypoint from arrival to departure. Pace from the terrain and a travel type (hike, ski and so on), scaled so each leg fits between one departure and the next arrival.
+- A detailed forecast of the trip as planned.
+- Shift the whole route's start time, moving every arrival and departure with it; edit each waypoint's times.
+- Highlight periods of high hazard, in the plots and on the map:
+  - Lightning: in very open terrain, on a ridge or summit, or above treeline, while lightning risk is elevated.
+  - Blizzard: in that kind of terrain during significant wind combined with snowfall.
+  - Flood: along a waterway, or at the bottom of a narrow canyon or drainage, during or right after heavy rain.
+  - Avalanche: see below.
+
+## Data sources (to confirm, with their terms, before each stage)
+
+| Feature | US | Canada |
+|---|---|---|
+| Rain, snow, mix forecasts | NBM and HRRR precipitation type | HRDPS (2.5 km, 48 h), then GDPS |
+| Wind, temperature | NBM | HRDPS, GDPS |
+| Lightning probability | NBM thunderstorm probability | HRDPS/GDPS where available |
+| Hail probability, convective outlooks | Storm Prediction Center outlooks (days 1–3) | No hail product; ECCC thunderstorm outlooks cover only parts of the country |
+| Radar loop | NOAA MRMS, or NOAA's ready-made map services | ECCC radar composite (GeoMet) |
+| Lightning strikes | GOES Geostationary Lightning Mapper (NOAA, on AWS open data) | Same; ECCC also has a lightning layer |
+| Areas of hail now | MRMS hail size (MESH) | None, except near the border |
+| Recent rain | MRMS rainfall totals | ECCC precipitation analysis (CaPA) |
+| Recent snow | Snow Stake's layer | Snow Stake's layer |
+| Warnings with text | api.weather.gov alerts | ECCC alerts |
+| Stations | api.weather.gov, Iowa Environmental Mesonet | ECCC surface observations |
+| Avalanche forecasts and danger roses | avalanche.org (terms to check) | Avalanche Canada (terms to check) |
+| Tree cover (above treeline / open) | NLCD tree canopy or ESA WorldCover | ESA WorldCover |
+| Terrain (slope, ridges, canyons, pace) | Terrain Tiles on AWS open data (as Snow Stake) | Same |
+| Snap to trails | A routing service such as OpenRouteService (free key) on OpenStreetMap data | Same |
+
+Where US and Canadian data meet, blend them at the border, as Snow Stake does between its two forecast grids. Where Canada has no product (hail), the map says so.
+
+## Storage and servers
+
+- Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
+- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It may run on a separate Cloudflare account for High Route (allowed as a separate app; check Cloudflare's terms that start January 15, 2027).
+
+## Avalanche hazard on routes
+
+Worth doing, framed carefully:
+- From the terrain data, find stretches of the route on slopes of 30° or steeper, or directly below them (like CalTopo's slope shading).
+- Flag the stretches that are on or below steep slopes at the elevations and aspects named in that day's avalanche problems, when danger is Moderate or higher, as "exposure to forecast avalanche problems".
+- Never imply that unflagged parts are safe: terrain data at 10–30 m misses small terrain traps, and forecasts cover whole regions. Always point to the avalanche center's forecast.
+
+Also flag any flash flood or blizzard warning the route passes through: simpler and more reliable than the terrain-based flags alone.
