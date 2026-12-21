@@ -130,3 +130,21 @@ Built after stage 2, once the spot forecast exists.
 - Conditions refresh about every 30 minutes (Android's shortest widget interval), the forecast after each new forecast run; a few KB each time.
 - Without a connection it keeps the last values and shows their time.
 - Android only: part of the app; the website has no widget.
+
+## Large map widget (Android app, possible)
+
+After the small and medium widgets.
+- About 4×3 or 4×4: a map around the chosen spot with one layer: radar now (latest frame and its time), precipitation for the next 24 hours by type, or temperature. Warning outlines; the spot or route marked. Tapping opens the map at the same place and layer.
+- The app draws the picture in the background. Background: shaded terrain from the elevation data, plus borders (not OpenFreeMap roads and names, whose rules expect user-started downloads).
+- About 100–500 KB per refresh. Own settings: every 30 minutes, hourly or every 3 hours, and Wi-Fi only. Offline it keeps the last picture with its time.
+- To try later: a short radar loop of the last 3–4 frames.
+
+## Sync code for routes
+
+Like Snow Stake's sync code (see sync.js and worker/sync.js in snowstake/snowstake.github.io): no accounts; a random code keeps routes, waypoints and times the same on every device that has it.
+- Encrypted on the device with the code before sending: the server never sees the code or the routes.
+- Its own sync Worker and D1 database on High Route's Cloudflare account, accepting only High Route's address.
+- Routes are larger than Snow Stake's lists: store each route separately under the code, with a size limit per route (about 1 MB) and per code, rather than Snow Stake's 32 KB for a whole list.
+- Merging works per route: each route keeps when it was last edited. Routes added or deleted on one device are added or deleted on the others. If the same route was edited on two devices before they synced, the newer edit wins and the other is kept as a copy named "(other device)", so nothing is lost.
+- The same controls as Snow Stake: create a code, join with merge or replace, a link to join (the code leaves the address at once), start a new code, delete with confirmation.
+- Possible extra: a share link for one route, read-only, for a partner on the trip.
