@@ -84,3 +84,35 @@ Worth doing, framed carefully:
 - Never imply that unflagged parts are safe: terrain data at 10–30 m misses small terrain traps, and forecasts cover whole regions. Always point to the avalanche center's forecast.
 
 Also flag any flash flood or blizzard warning the route passes through: simpler and more reliable than the terrain-based flags alone.
+
+## How far each forecast reaches
+
+The forecast time slider runs to 15 days, like Snow Stake's. Products end earlier where their sources do:
+
+| Product | Reach | Source |
+|---|---|---|
+| Precipitation amount, rain/snow/mix | 15 days | NBM to about 11 days, then GEFS (Canada: GDPS, then GEPS) |
+| Temperature, wind | 15 days | Same |
+| Lightning probability | about 10–11 days | NBM thunderstorm probability, in longer steps after the first days |
+| Hail probability | 3 days | SPC outlooks, days 1–3 |
+| Convective outlooks | 8 days | SPC: days 1–3 in detail, days 4–8 general severe risk |
+| Avalanche | 1–2 days | Avalanche centers |
+
+Past a product's reach, its layer greys out with a note (such as "Hail outlook covers 3 days only") and the spot forecast and trip plots end that product there with the same note. Days 8–15 are marked as a rough guide, as in Snow Stake. Estimating lightning or hail further out from ensemble storm ingredients is left out unless decided otherwise.
+
+## Offline use (Android app)
+
+Core: trip packages. For each saved route, the app keeps (a few MB each):
+- the route, its waypoints and times;
+- the base map and terrain for a strip about 5 km wide around the route (within OpenFreeMap's limit per download; see Snow Stake's docs/offline-app-plan.md for its rules);
+- the forecast along that strip for every hour of the 15 days: precipitation and type, temperature, wind, lightning and hail;
+- the avalanche forecasts and danger roses for the days covered;
+- the hazard flags.
+
+Packages refresh in the background before the trip, on Wi-Fi or any connection as the user chooses. Because the forecast is stored for the whole strip and period, shifting the start time or editing waypoint times works offline and reworks the trip forecast and hazard flags. Drawing a new route snapped to trails needs a connection; offline, straight lines only.
+
+Optional, as in Snow Stake's offline plan:
+- Map regions: our own forecast layers (precipitation and type, temperature, wind, lightning probability) for chosen regions, with Wi-Fi-only and once- or twice-a-day settings, plus the base map and terrain. Convective and hail outlooks are small and can be kept too.
+- Spot forecasts for saved places.
+
+Live items show their last values offline, with their time ("Warnings as of 6:40 AM"): warnings, stations, lightning strikes. The radar loop is not available offline.
