@@ -78,6 +78,9 @@ Where US and Canadian data meet, blend them at the border, as Snow Stake does be
 Worth doing, framed carefully:
 - From the terrain data, find stretches of the route on slopes of 30° or steeper, or directly below them (like CalTopo's slope shading).
 - Flag the stretches that are on or below steep slopes at the elevations and aspects named in that day's avalanche problems, when danger is Moderate or higher, as "exposure to forecast avalanche problems".
+- Each stretch uses the forecast for the day it is traveled: today's forecast for today, and the next day's where the center publishes one (often only a danger level, with fewer details than today's).
+- Days with no forecast (usually from the third day on, a day the center does not publish, or outside its season) are marked on the plot and the map as "No avalanche forecast for this day", never as low hazard.
+- A forecast is replaced by the next one when the center publishes it (typically early morning); the trip forecast says which forecast each day used.
 - Never imply that unflagged parts are safe: terrain data at 10–30 m misses small terrain traps, and forecasts cover whole regions. Always point to the avalanche center's forecast.
 
 Also flag any flash flood or blizzard warning the route passes through: simpler and more reliable than the terrain-based flags alone.
