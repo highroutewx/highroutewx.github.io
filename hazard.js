@@ -67,8 +67,17 @@ globalThis.hazard = (() => {
     storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
+    heat: ["Excessive heat", "#ff9d3b", "M5 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3.05 3.05l1.1 1.1M11.85 11.85l1.1 1.1M3.05 12.95l1.1-1.1M11.85 4.15l1.1-1.1", "line"],
+    cold: ["Excessive cold", "#a996ff", "M6.4 9.4V3.2a1.6 1.6 0 0 1 3.2 0v6.2a3 3 0 1 1-3.2 0zM8 8.5v3.4", "line"],
     unknown: ["Avalanche terrain, no forecast", "#a9b8b1", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],   // the avalanche sign in gray
   };
+  // What the air feels like in °F, by the National Weather Service's wind chill and heat index (in the shade). wind in knots, humid in %
+  function feels(temp, wind, humid) {
+    const T = temp, mph = (wind ?? 0) * 1.15078, R = humid; if (T <= 50) return mph < 3 ? T : Math.min(T, 35.74 + .6215 * T - 35.75 * mph ** .16 + .4275 * T * mph ** .16); if (T < 80 || R === null || R === undefined) return T;
+    const plain = (T + 61 + (T - 68) * 1.2 + R * .094) / 2; if ((plain + T) / 2 < 80) return plain; let h = -42.379 + 2.04901523 * T + 10.14333127 * R - .22475541 * T * R - .00683783 * T * T - .05481717 * R * R + .00122874 * T * T * R + .00085282 * T * R * R - .00000199 * T * T * R * R;
+    if (R < 13 && T <= 112) h -= (13 - R) / 4 * Math.sqrt((17 - Math.abs(T - 95)) / 17); else if (R > 85 && T <= 87) h += (R - 85) / 10 * (87 - T) / 5; return h;
+  }
+  const HEAT = [95, 105], COLD = [-18, -35];   // cold: about where frostbite takes 30 and 10 minutes. Heat: under the advisories' usual 100 and 110, as the sun and the effort add to it
   const exposed = f => f && (f.ridge || f.open !== null && f.open >= .85);
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
   /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */
@@ -84,12 +93,14 @@ globalThis.hazard = (() => {
     for (const [i, t] of moments) {
       const f = facts[i]; if (!f) continue;
       if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
-      const w = weather(all, list[i].d, t); if (!w) continue; const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
+      const w = weather(all, list[i].d, t); if (!w) continue; const like = w.temp === null ? 60 : feels(w.temp, w.wind, w.humid), hot = like >= HEAT[1] ? 2 : like >= HEAT[0] ? 1 : 0, icy = like <= COLD[1] ? 2 : like <= COLD[0] ? 1 : 0;
+      if (hot || icy) { put(hot ? "heat" : "cold", hot || icy, i, t, []); const p = open.get(hot ? "heat" : "cold"); p.peak = hot ? Math.max(p.peak ?? like, like) : Math.min(p.peak ?? like, like) }
+      const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
       if (bare && (w.storm >= 15 || w.code >= 95)) put("storm", w.storm >= 40 ? 2 : 1, i, t, [where]);
       if (bare && w.gust >= 25 && w.snow >= .5) put("blizzard", w.gust >= 35 && w.snow >= 1 ? 2 : 1, i, t, [where]);
       if (f.water || f.canyon) { const r = rain(list[i].d, t), level = r.most >= 20 || r.sum >= 50 ? 2 : r.most >= 7.5 || r.sum >= 25 || f.canyon && (r.most >= 4 || r.sum >= 12 || w.storm >= 30) ? 1 : 0; if (level) put("flood", level, i, t, [f.canyon ? "in a narrow valley" : "at a stream"]) }
     }
     return out.sort((a, b) => a.from - b.from);
   }
-  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, slope, ground, periods, exposed };
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, slope, ground, periods, exposed, feels };
 })();

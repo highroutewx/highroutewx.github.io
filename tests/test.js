@@ -154,6 +154,8 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   { const two = facts.map((f, i) => i >= 74 && i < 80 ? { ...f, steep: [{ aspect: E, h: mid }] } : f), rs = Z.periods(list, plan, sky({}), two, [b], () => true, trip.weather); same(rs.map(r => [r.kind, r.level, r.a, r.b, r.meters]), [["avalanche", 3, 70, 73, 150], ["avalanche", 2, 74, 79, 300]]); same(rs[0].to, rs[1].from) }   // another danger level is a stretch of its own, with no gap
   same(run({}, [null]), [["unknown", 0, 70, 79]]); same(run({}, [null], () => false), []);
   same(run({ storm: 20 }), [["storm", 1, 0, 19], ["avalanche", 3, 70, 79], ["storm", 1, 90, 100]]); same(run({ storm: 60 })[0], ["storm", 2, 0, 19]); same(run({ storm: null }), run({}));
+  same([[0, 15, 50], [-10, 30, 50], [40, 1, 50], [95, 0, 50], [100, 0, 10], [70, 5, 90]].map(([f, mph, humid]) => Math.round(Z.feels(f, mph / 1.15078, humid))), [-19, -39, 40, 105, 94, 70]);   // as in the tables of the National Weather Service
+  same(run({ temp: 0, wind: 14 }).filter(r => r[0] === "cold"), [["cold", 1, 0, 100]]); same(run({ temp: 98, humid: 60 }).filter(r => r[0] === "heat"), [["heat", 2, 0, 100]]); same(run({ temp: 90, humid: 20 }).filter(r => r[0] === "heat"), []);
   same(run({ water: 9 }).filter(r => r[0] === "flood"), [["flood", 1, 40, 49]]); same(run({ water: 9, snow: 6.3, kind: 2 }).filter(r => r[0] === "flood"), []); same(run({ gust: 40, water: 2, snow: 1.4, kind: 2 }).filter(r => r[0] === "blizzard"), [["blizzard", 2, 0, 19], ["blizzard", 2, 90, 100]]);
 }
 

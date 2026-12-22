@@ -180,7 +180,7 @@ globalThis.forecast = (() => {
   const outlookAt = (shapes, lat, lon) => shapes.filter(s => covers(s.geometry, lat, lon)).sort((a, b) => b.rank - a.rank)[0] ?? null;
 
   // ---- One spot, from Open-Meteo: the blend where it reaches, then the best model there is
-  const HOURLY = ["temperature_2m", "precipitation", "rain", "showers", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "thunderstorm_probability", "cloud_cover"];
+  const HOURLY = ["temperature_2m", "precipitation", "rain", "showers", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "thunderstorm_probability", "cloud_cover", "relative_humidity_2m"];
   const spot = (lat, lon) => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), hourly: HOURLY.join(), forecast_days: 16, models: "ncep_nbm_conus,best_match", timeformat: "unixtime", wind_speed_unit: "kn", temperature_unit: "fahrenheit" });
   /** Several places in one request, each with its own height in meters (null: the service's). The answer is a list, or one object for one place */
   const along = list => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: list.map(p => p.lat.toFixed(4)).join(), longitude: list.map(p => p.lon.toFixed(4)).join(), ...(list.every(p => p.h !== null) ? { elevation: list.map(p => Math.round(p.h)).join() } : {}), hourly: HOURLY.join(), forecast_days: 16, models: "ncep_nbm_conus,best_match", timeformat: "unixtime", wind_speed_unit: "kn", temperature_unit: "fahrenheit" });
@@ -191,7 +191,7 @@ globalThis.forecast = (() => {
     H.time.forEach((t, i) => {
       if (t * 1000 < now - HOUR) return; const temp = pick("temperature_2m", i); if (temp === null) return;
       const code = pick("weather_code", i), water = pick("precipitation", i) ?? 0, icy = [56, 57, 66, 67].includes(code), cold = !icy && (temp <= 30 || temp <= 33 && water < .9), snow = Math.max(pick("snowfall", i) ?? 0, cold ? water * .7 : 0), melted = Math.min(water, snow / .7);   // the service counts 7 cm of snow for 10 mm of water
-      hours.push({ t: t * 1000, temp, water, snow, code, wind: pick("wind_speed_10m", i), gust: pick("wind_gusts_10m", i), from: pick("wind_direction_10m", i), storm: pick("thunderstorm_probability", i), sky: pick("cloud_cover", i), kind: icy ? 3 : water < .05 ? (snow > 0 ? 2 : 0) : melted / water >= .8 ? 2 : melted / water >= .2 ? 1 : 0 });
+      hours.push({ t: t * 1000, temp, water, snow, code, wind: pick("wind_speed_10m", i), gust: pick("wind_gusts_10m", i), from: pick("wind_direction_10m", i), storm: pick("thunderstorm_probability", i), sky: pick("cloud_cover", i), humid: pick("relative_humidity_2m", i), kind: icy ? 3 : water < .05 ? (snow > 0 ? 2 : 0) : melted / water >= .8 ? 2 : melted / water >= .2 ? 1 : 0 });
     });
     if (!hours.length) throw Error("no forecast"); return { height: a.elevation, hours };
   }
