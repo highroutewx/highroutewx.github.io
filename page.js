@@ -347,8 +347,8 @@ function place() {
 const askedFor = { snotel: 0, streams: 0 };
 async function drawSnow() {
   const mine = ++askedFor.snotel; if (!live("snotel")) { reports.snotel = []; trouble("snotel"); return place() }
-  if (map.getZoom() < 6) { reports.snotel = []; trouble("snotel", "Zoom in to see snow sites."); return place() }
-  let got; try { got = await hold("snowsites", async () => gauges.readSnow(await fetched(gauges.SNOW[0]).catch(() => fetched(gauges.SNOW[1])))) } catch { if (mine === askedFor.snotel) trouble("snotel", "Snow sites could not be loaded."); return }
+  if (map.getZoom() < 6) { reports.snotel = []; trouble("snotel", "Zoom in to see snow stations."); return place() }
+  let got; try { got = await hold("snowsites", async () => { const [own, more] = await Promise.all([fetched(gauges.SNOW[0]).catch(() => fetched(gauges.SNOW[1])), fetched(gauges.MORE).catch(() => [])]); return [...gauges.readSnow(own), ...gauges.readMore(more)] }) } catch { if (mine === askedFor.snotel) trouble("snotel", "Snow stations could not be loaded."); return }
   if (mine !== askedFor.snotel) return; trouble("snotel"); reports.snotel = [...got].sort((x, y) => y.ft - x.ft); place();
 }
 const rivers = new Map();   // each square is used for 10 minutes
@@ -403,6 +403,7 @@ function opened(s, big, under, load) {
 }
 function snowSite(s) {
   const k = set.cm ? 2.54 : 1, unit = set.cm ? " cm" : " in", u = W.units(set.metric), high = W.units(set.meters);
+  if (s.from) return opened(s, deepOf(s.inches), [], async () => [facts([["Elevation", high.height(s.ft)]]), el("p", { className: "soft", textContent: `Snow depth, reported at ${clock(s.time)}. ${s.from === "bc" ? "From British Columbia's snow stations." : "From a list of the National Weather Service: automatic stations, ski areas and volunteers. Not checked."}` })]);
   opened(s, deepOf(s.inches), [], () => hold(`snow ${s.name} ${s.lat}`, async () => { const at = gauges.readSite(await fetched(gauges.siteUrl(s.name)), s); if (!at) throw Error("no site"); return gauges.readWeek(await fetched(gauges.weekUrl(at.id)), at.zone) }).then(w => {
     const say = v => Math.round(v) + unit, day = gauges.change(w.depth, 24), week = gauges.change(w.depth, 162);
     return [w.depth.length > 1 ? plotted({ was: w.depth.map(([t, v]) => [t, v * k]), least: 8 * k, floor: 0, say }) : el("p", { className: "soft", textContent: "No depths in the last week." }), facts([day !== null && ["Last 24 hours", signed(Math.round(day * k), v => v + unit)], week !== null && ["Last 7 days", signed(Math.round(week * k), v => v + unit)], w.water !== null && ["Water in the snow", set.cm ? Math.round(w.water * 25.4) + " mm" : w.water.toFixed(1) + " in"], w.temp !== null && ["Temperature", u.temp(w.temp)], ["Elevation", high.height(s.ft)]]), el("p", { className: "soft", textContent: `Snow depth, reported at ${clock(s.time)}` })];
@@ -488,7 +489,7 @@ function loop() {
 }
 const DRAW = { recent, depth, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, snotel: drawSnow, streams: drawStreams, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
 const repaint = {};   // recent precipitation and snow depth both cover the map: one at a time
-const KINDS = [["Sky", { radar: "Radar", satellite: "Satellite", lightning: "Lightning", fronts: "Fronts" }], ["Snow and rain", { recent: "Recent precip", depth: "Snow depth" }], ["Hazards", { warnings: "Warnings", avalanche: "Avalanche", air: "Air quality" }], ["Reports", { stations: "Stations", snotel: "SNOTEL", streams: "Stream gauges" }]];
+const KINDS = [["Sky", { radar: "Radar", satellite: "Satellite", lightning: "Lightning", fronts: "Fronts" }], ["Snow and rain", { recent: "Recent precip", depth: "Snow depth" }], ["Hazards", { warnings: "Warnings", avalanche: "Avalanche", air: "Air quality" }], ["Reports", { stations: "Stations", snotel: "Snow stations", streams: "Stream gauges" }]];
 const listed = () => { const on = KINDS.flatMap(([, own]) => Object.entries(own)).filter(([k]) => set.on[k]).map(([, name]) => name); $("lnames").textContent = on.join(", ") || "None" };
 const layerList = open => { $("llist").hidden = !open; $("lopen").setAttribute("aria-expanded", open) };
 for (const [title, own] of KINDS) $("llist").append(el("div", { role: "group", ariaLabel: title }, el("small", { textContent: title }), el("div", { className: own.recent ? "switch" : "picks" }, ...Object.entries(own).map(([k, textContent]) => {

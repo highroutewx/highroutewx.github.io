@@ -6,6 +6,8 @@
 
   // ---- Snow: Snow Stake's hourly file has every site; the last week of one comes from the USDA itself
   const SNOW = ["https://raw.githubusercontent.com/snowstake/snowstake.github.io/status/gauges.json", "https://snowstake.github.io/ski/data/gauges.json"];
+  const MORE = "https://raw.githubusercontent.com/snowstake/snowstake.github.io/status/stations.json";   // the stations of other networks, by Snow Stake's stations.py
+  const readMore = (list, now = Date.now()) => (Array.isArray(list) ? list : []).filter(s => now - s[5] * 1000 < 48 * HOUR && real(s[4]) !== null).map(([name, lat, lon, ft, inches, at, from]) => ({ name, lat, lon, ft, inches, time: at * 1000, from }));
   const USDA = "https://wcc.sc.egov.usda.gov/awdbRestApi/services/v1/", NETS = "*:*:SNTL,*:*:SNTLT,*:*:MSNT";
   const BANDS = [.1, 1, 2, 4, 6, 8, 12, 18, 24, 36, 48, 72, 100, 150], COLORS = ["#bee1fa", "#87c3f0", "#509be1", "#236ec8", "#0f41a0", "#5f2da0", "#912daf", "#c32da0", "#e13c6e", "#fa8246", "#ffbe3c", "#fff28c", "#cde878", "#78cd82"];   // as on the snow depth map
   const depthColor = inches => { const i = BANDS.findLastIndex(b => inches >= b); return i < 0 ? "#c9d1cd" : COLORS[i] };
@@ -82,5 +84,5 @@
   const lower = (r, zero) => { const l = line => line.map(([t, v]) => [t, v - zero]); return { ...r, was: l(r.was), next: l(r.next), stages: r.stages.map(q => ({ ...q, at: q.at - zero })).filter(q => q.at > 0) } };
   // Where a graph of the water begins: at 0, so that the flood stages show how high it is. Some gauges give their height above the sea or another far point: from 0, nothing would be seen to change
   const bottom = (what, low, high) => what === "level" && (low > 100 && high - low < high * .25) ? null : Math.min(0, low);
-  root.gauges = { fromZero, above, high, shown, lower, readSizes, fromZoom, asked, bottom, SNOW, readSnow, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
+  root.gauges = { fromZero, above, high, shown, lower, readSizes, fromZoom, asked, bottom, SNOW, readSnow, MORE, readMore, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
 })(globalThis);
