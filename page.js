@@ -4,6 +4,7 @@ const $ = id => document.getElementById(id), W = weather, MINUTE = 60e3;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
 const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", sky: "color", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
+if (!Array.isArray(set.at) || set.at.length !== 3 || !set.at.every(Number.isFinite)) set.at = [44, -108, 5]; if (!set.on || typeof set.on !== "object") set.on = { radar: true, warnings: true, fronts: true };   // damaged settings must not keep the map from opening
 if (set.on.fronts === undefined) set.on.fronts = true; set.air ??= "aqi"; set.keys ??= false;
 for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;   // heights and precipitation each have a unit of their own
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner

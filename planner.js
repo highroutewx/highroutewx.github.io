@@ -85,7 +85,7 @@ const others = L.layerGroup().addTo(map), otherPen = L.svg({ pane: "others", pad
 function paintOthers() {
   const next = planning() ? book.routes.filter(r => r.id !== route.id && r.points.length > 1) : []; if (next.length === othersNow.length && next.every((r, i) => r === othersNow[i]) && grays === graysNow()) return; othersNow = next; others.clearLayers();
   for (const r of next) { const path = r.points.slice(1).map(p => p.line); for (const look of [{ color: "#04130c", weight: 6, opacity: .7 }, { color: distant(r) ? GRAY : "#c9a6ff", weight: 3, opacity: 1 }]) L.polyline(path, { renderer: otherPen, interactive: false, smoothFactor: 1, lineJoin: "round", ...look }).addTo(others);
-    L.polyline(path, { renderer: otherPen, color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); clearTimeout(leaving); map.closePopup(); switchTo(r); openUp() }).bindTooltip((r.name || "Route without a name") + (distant(r) ? `, forecast from ${begins(r)}` : ""), { sticky: true }).addTo(others) }
+    L.polyline(path, { renderer: otherPen, color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); clearTimeout(leaving); map.closePopup(); switchTo(r); openUp() }).bindTooltip(el("span", { textContent: (r.name || "Route without a name") + (distant(r) ? `, forecast from ${begins(r)}` : "") }), { sticky: true }).addTo(others) }
 }
 const stopsOf = (r = route) => r.points.filter((p, i, a) => i === 0 || i === a.length - 1 || p.stop);
 function paint() {
