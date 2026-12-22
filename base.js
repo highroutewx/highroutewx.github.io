@@ -2,7 +2,7 @@
 "use strict";
 (() => {
 const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 16, ...more });
-for (const k of ["features", "contours"]) if (set[k] === undefined) set[k] = true;
+for (const k of ["features", "contours", "paths"]) if (set[k] === undefined) set[k] = true;
 const BASE = {
   terrain: ["Terrain", () => [sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })]],
   usgs: ["USGS topo", () => [sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })]],
@@ -39,18 +39,37 @@ async function pictureDate() {   // when the picture in the middle of the map wa
 }
 day.onchange = recentPictures;
 
+// ---- Trails, stronger than the maps show them: from OpenFreeMap's tiles, which have them from zoom 12 and all of them at 14
+map.createPane("paths").style.cssText = "z-index:344;pointer-events:none";
+const TRAILS = new Set(["path", "footway", "bridleway", "cycleway", "steps", "track"]), squares = new Map(); let planet = null;
+const walks = (z, x, y) => {   // the trails of one tile; the last ones are kept
+  const k = `${z}/${x}/${y}`; let q = squares.get(k); if (q) { squares.delete(k); squares.set(k, q); return q }
+  q = (async () => { const url = (await (planet ??= fetched("https://tiles.openfreemap.org/planet").catch(e => { planet = null; throw e }))).tiles[0], r = await fetch(url.replace("{z}", z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return []; if (!r.ok) throw Error(r.status); return trails.read(await r.arrayBuffer(), x, y).filter(t => TRAILS.has(t.kind) && t.slow < 4) })();
+  q.catch(() => squares.delete(k)); squares.set(k, q); if (squares.size > 150) squares.delete(squares.keys().next().value); return q;
+};
+const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
+  const sharp = Math.min(3, devicePixelRatio || 1), c = el("canvas", { width: 256 * sharp, height: 256 * sharp }), up = 2 ** Math.max(0, z - 14), tx = Math.floor(x / up), ty = Math.floor(y / up);
+  walks(Math.min(z, 14), tx, ty).then(all => {
+    const g = c.getContext("2d"), k = 256 * up / trails.SIDE, wide = z < 13 ? 1.5 : z < 14 ? 2 : z < 15 ? 2.5 : 3.2, shape = list => { const p = new Path2D(); for (const { points: q } of list) for (let i = 0; i < q.length; i += 2) p[i ? "lineTo" : "moveTo"]((q[i] - tx * trails.SIDE) * k, (q[i + 1] - ty * trails.SIDE) * k); return p };
+    g.scale(sharp, sharp); g.translate((tx * up - x) * 256, (ty * up - y) * 256); g.lineJoin = "round"; g.lineCap = "round"; const foot = shape(all.filter(t => t.kind !== "track")), track = shape(all.filter(t => t.kind === "track"));
+    g.strokeStyle = "#04130c"; g.globalAlpha = .8; g.lineWidth = wide + 2.4; g.stroke(foot); g.lineWidth = wide + 1.4; g.stroke(track); g.globalAlpha = 1; g.strokeStyle = "#ff8a1f"; g.lineWidth = wide; g.stroke(foot); g.lineCap = "butt"; g.setLineDash([7, 4]); g.lineWidth = wide * .8; g.stroke(track); done(null, c);
+  }, e => done(e, c)); return c;
+} });
+const strength = () => { map.getPane("paths").style.opacity = set.mode === "route" ? 1 : .55 }; document.addEventListener("mode", strength); strength();   // lighter under the weather
+
 // ---- Over the pictures (features.js): contour lines, then roads, trails and names, all above the weather's colors. The other maps have their own
 [["contours", 341], ["features", 343]].forEach(([p, z]) => { map.createPane(p).style.cssText = `z-index:${z};pointer-events:none` });
 let library; const drawing = () => library ??= new Promise((done, fail) => document.head.append(el("script", { src: "features.js", onload: done, onerror: () => fail(Error("features.js")) }))).catch(e => { library = null; throw e });
 const TOPS = {
+  paths: { text: " Highlight trails", from: 12, always: true, make: async () => new Paths({ pane: "paths", minZoom: 12, maxZoom: 22 }), failed: "", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   features: { text: " Roads, trails and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   contours: { text: " Contour lines", from: 10, make: unit => featureLayer.contours("contours", unit), failed: "Contour lines could not be loaded.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' } };
 for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
 function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
 async function top(k) {
-  const t = TOPS[k], unit = set.meters ? "m" : "ft", on = () => set[k] && pictures() && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !pictures(); t.note.textContent = "";
+  const t = TOPS[k], unit = t.always ? "any" : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = "";
   if (!on() || t.unit !== unit) off(t); if (!on()) return;
-  try { if (t.unit !== unit) { await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit) } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
+  try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit) } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }
 const tops = () => Object.keys(TOPS).forEach(top);
 
@@ -76,6 +95,6 @@ function base() {
   dayRow.hidden = set.base !== "snow"; if (set.base === "snow") recentPictures(); else { asked++; dateAsked++; shot.hidden = true; ground.clearLayers(); BASE[set.base][1]().forEach(l => ground.addLayer(l)) }
   lines(); tops();
 }
-$("over").append(TOPS.features.row, TOPS.contours.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
+$("over").append(TOPS.paths.row, TOPS.features.row, TOPS.contours.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
 map.on("zoomend", () => { lines(); tops() }); map.on("moveend", pictureDate); document.addEventListener("units", tops);
 })();
