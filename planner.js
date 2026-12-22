@@ -86,7 +86,7 @@ function paint() {
     if (rest.length) drawnLines.push(L.polyline(rest.map(p => p.line), { color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); linePopup(e.latlng) }).addTo(map));
     const stops = stopsOf(); for (const p of route.points) { const n = stops.indexOf(p), name = n < 0 ? "Point of the route" : p.name || label(n, stops.length), m = L.marker(at(p), { draggable: true, title: name, alt: name, zIndexOffset: n < 0 ? 0 : 500, icon: L.divIcon({ className: "pin", html: n < 0 ? "<div></div>" : `<div class="stop${gray ? " later" : ""}">${n + 1}</div>` }) }); m.on("dragend", () => moved(p.id, m.getLatLng())).on("click", () => { if (drawing && p === route.points[0] && route.points.length > 2) return add(m.getLatLng()); pointPopup(p.id) }).addTo(pins) }
   }
-  $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rsnap").hidden = !drawing; $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
+  $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rsnap").hidden = $("rundo").hidden = !drawing; $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
 }
 const label = (n, count) => n === 0 ? "Start" : n === count - 1 ? "End" : `Stop ${n + 1}`;
 function pointPopup(id) {

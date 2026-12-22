@@ -137,22 +137,75 @@
     const last = all.at(-1), recent = all.filter(t => t >= last - hours * 3600e3), skip = Math.max(1, Math.ceil((recent.length - 1) / (most - 1)));
     return recent.filter((t, i) => (recent.length - 1 - i) % skip === 0);
   }
-  // Rain and melted snow, from Canada's analysis of gauges, radar and a model. The detailed one ends near 41.7 degrees north in the west,
-  // so it is used only where it covers the whole view. 24-hour totals end at 6 or 12 UTC: whichever is newer
-  const DETAILED = [-14800000, 5140000, -6460000, 8390000];
-  const rainLayers = ({ box }, hours) => { const fine = box[0] >= DETAILED[0] && box[1] >= DETAILED[1] && box[2] <= DETAILED[2] && box[3] <= DETAILED[3], name = `${fine ? "HRDPA-Prelim_2.5km" : "RDPA-Prelim_10km"}_Precip-Accum`; return hours === 6 ? [name + "6h"] : [name + "24h-T06Z", name + "24h-T12Z"] };
+  // The fine model ends along a slanted line in the south: [longitude, latitude]
+  const EDGE = [[-140, 52.8], [-135, 41.5], [-130, 38.5], [-125, 39.2], [-110, 39.4], [-100, 38.4], [-90, 35.8], [-80, 31.8], [-70, 25.8]];
+  function detailed([w, s, e, n]) { const lon = x => x / 20037508.34 * 180, lat = y => Math.atan(Math.sinh(y / 6378137)) * 180 / Math.PI, a = lon(w), b = lon(e); return a >= -140 && b <= -66 && lat(n) <= 61 && EDGE.every(([x, y], i) => { const near = x >= a && x <= b || EDGE[i + 1]?.[0] >= a && x <= a || EDGE[i - 1]?.[0] <= b && x >= b; return !near || lat(s) >= y }) }
   const layerTimes = layer => get(GEOMET, { service: "WMS", version: "1.3.0", request: "GetCapabilities", layer });
-  const rain = (layer, view, time) => wms(GEOMET, layer, view, { styles: "CAPA24-LINEAR", time });
+  // Rain without snow: NOAA's totals from radars and gauges (MRMS, up to 55° north), times the share that fell as rain in Canada's model for the same
+  // hours; farther north the model's own rain. What the model is asked for: { run, end, layers: rain, all precipitation, temperature halfway, cell }
+  const RAINS = [[.01, "#a5ee9c"], [.1, "#4fd34f"], [.25, "#16ac2c"], [.5, "#0b8420"], [1, "#f4ee3c"], [1.5, "#ffae19"], [2, "#ff5418"], [3, "#ee2020"], [4, "#bd0f22"], [6, "#9a28cf"]].map(([inch, c]) => [inch * 25.4, c, rgb(c), inch]);
+  function rainModel({ box }, hours, end, now) {
+    const fine = detailed(box), H = 3600e3, floor = (t, h) => Math.floor(t / (h * H)) * h * H, last = fine ? end : floor(end, hours > 3 ? 6 : 3);
+    const run = floor(Math.min(last - hours * H, now - 5 * H), 6);
+    return { run, end: last, middle: floor(last - hours * H / 2, 1), cell: fine ? 2500 : 10000, layers: fine ? [`HRDPS.CONTINENTAL.DIAG_RN_PT${hours}H`, `HRDPS.CONTINENTAL.DIAG_PR_PT${hours}H`, "HRDPS.CONTINENTAL_TT"] : [`RDPS_10km_Rain-Accum${hours}h`, `RDPS_10km_Precip-Accum${hours}h`, "RDPS_10km_AirTemp_2m"] };
+  }
+  function rainCoverages({ box: [w, s, e, n] }, { run, end, middle, layers, cell }) {
+    const one = cell * Math.cosh((s + n) / 2 / 6378137), cells = m => Math.min(280, Math.max(4, Math.ceil(m / one)));
+    return layers.map((layer, i) => `${GEOMET}?service=WCS&version=2.0.1&request=GetCoverage&format=image/tiff&subsettingcrs=EPSG:3857&outputcrs=EPSG:3857&subset=x(${Math.round(w)},${Math.round(e)})&subset=y(${Math.round(s)},${Math.round(n)})&scalesize=x(${cells(e - w)}),y(${cells(n - s)})&coverageid=${layer}&time=${iso(i === 2 ? middle : end)}&dim_reference_time=${iso(run)}`);
+  }
+  // The share that is rain: from the model's amounts, or where it had next to nothing from its temperature: none at 0 °C, all at 2 °C
+  const rainShare = (rain, all, temp) => all >= .5 ? Math.min(1, Math.max(0, rain / all)) : temp >= 2 ? 1 : temp > 0 ? temp / 2 : temp <= 0 ? 0 : 1;
+  const PACKED = Float32Array.from({ length: 256 }, (_, i) => (i / 16) ** 2);   // a cell takes one byte: finer steps for small amounts; 255 is unknown
+  // Smoothed on a curve through the cells first and colored after that, so that the steps have clean edges. grid: from readTotals; model: { cols, rows, rain, all, temp }
+  function rainPicture(grid, model, { box: [w, s, e, n], size: [wide, high] }, out = new Uint8ClampedArray(wide * high * 4)) {
+    const sum = rainAmounts(grid, model, { box: [w, s, e, n], size: [wide, high] });
+    for (let i = 0; i < sum.length; i++) { let k = -1; while (k < RAINS.length - 1 && sum[i] >= RAINS[k + 1][0]) k++; if (k >= 0) { const c = RAINS[k][2]; out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = 255 } }
+    return out;
+  }
+  // A grid at other places, along a smooth curve (cubic B-spline), first across and then down
+  function curved(v, cols, rows, X, Y) {
+    const W = X.length, mid = new Float32Array(W * rows), out = new Float32Array(W * Y.length), hold = (i, n) => i < 0 ? 0 : i >= n ? n - 1 : i, at = p => { const i = Math.floor(p), f = p - i; return [i, (1 - f) ** 3 / 6, (3 * f ** 3 - 6 * f * f + 4) / 6, (-3 * f ** 3 + 3 * f * f + 3 * f + 1) / 6, f ** 3 / 6] };
+    X.forEach((p, x) => { const [i, k, l, m, n] = at(p), a = hold(i - 1, cols), b = hold(i, cols), c = hold(i + 1, cols), d = hold(i + 2, cols); for (let r = 0, o = 0; r < rows; r++, o += cols) mid[r * W + x] = k * v[o + a] + l * v[o + b] + m * v[o + c] + n * v[o + d] });
+    Y.forEach((p, y) => { const [i, k, l, m, n] = at(p), a = hold(i - 1, rows) * W, b = hold(i, rows) * W, c = hold(i + 1, rows) * W, d = hold(i + 2, rows) * W, o = y * W; for (let x = 0; x < W; x++) out[o + x] = k * mid[a + x] + l * mid[b + x] + m * mid[c + x] + n * mid[d + x] });
+    return out;
+  }
+  function rainAmounts(grid, model, { box: [w, s, e, n], size: [wide, high] }) {
+    const X = Float64Array.from({ length: wide }, (_, i) => ((w + (i + .5) / wide * (e - w)) / 20037508.34 * 180 - grid.west) / grid.dx), Y = Float64Array.from({ length: high }, (_, i) => (grid.north - Math.atan(Math.sinh((n - (i + .5) / high * (n - s)) / 6378137)) * 180 / Math.PI) / grid.dy);
+    // Far out several cells share a pixel: their mean counts
+    const many = Math.max(1, Math.round((X[wide - 1] - X[0]) / (wide - 1) * 1.8)), left = Math.floor(X[0] / many) - 2, top = Math.floor(Y[0] / many) - 2, cols = Math.floor(X[wide - 1] / many) + 4 - left, rows = Math.floor(Y[high - 1] / many) + 4 - top, mean = new Float32Array(cols * rows), known = new Float32Array(cols * rows);
+    for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { let t = 0, k = 0; for (let b = 0; b < many; b++) { const y = (top + r) * many + b; if (y < 0 || y >= grid.high) continue; for (let a = 0; a < many; a++) { const x = (left + c) * many + a; if (x < 0 || x >= grid.wide) continue; const q = grid.cells[y * grid.wide + x]; if (q < 255) { t += PACKED[q]; k++ } } } if (k) { mean[r * cols + c] = t / k; known[r * cols + c] = 1 } }
+    const near = Array.from(X, v => (v - (many - 1) / 2) / many - left), down = Array.from(Y, v => (v - (many - 1) / 2) / many - top), amount = curved(mean, cols, rows, near, down), sure = curved(known, cols, rows, near, down);
+    const mx = Array.from({ length: wide }, (_, x) => (x + .5) / wide * model.cols - .5), my = Array.from({ length: high }, (_, y) => (y + .5) / high * model.rows - .5), share = curved(Float32Array.from(model.rain, (v, i) => rainShare(v, model.all[i], model.temp[i])), model.cols, model.rows, mx, my), own = curved(model.rain.map(v => v > 0 && v < 2000 ? v : 0), model.cols, model.rows, mx, my), out = new Float32Array(wide * high);
+    // From one source to the other over 1.5 degrees at the edge of the measured grid
+    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) { const i = y * wide + x, has = sure[i], f = has > .5 ? Math.min(1, Math.max(0, Math.min(X[x], grid.wide - X[x], Y[y], grid.high - Y[y]) * grid.dx / 1.5)) : 0; out[i] = (f && amount[i] / has * share[i] * f) + own[i] * (1 - f) }
+    return out;
+  }
 
   // Hail: the largest size that NOAA's radars suggest in the last hour or day (MRMS, lower 48 states), a compressed GRIB2 file with a PNG inside
   const HAIL = "https://noaa-mrms-pds.s3.amazonaws.com/", MIN_HAIL = 6.35;   // mm; smaller sizes are mostly noise
-  function hailList(hours, now) {
-    const name = `MESH_Max_${hours * 60}min_00.50`, [day, clock] = new Date(now - 3 * 3600e3).toISOString().replace(/[-:]/g, "").split("T");
+  // Files of NOAA's radars (rain also from gauges: more of them in the second pass, an hour later) that cover so many hours together: [name, minutes of each, how many]
+  const FILES = { hail: { 1: ["MESH_Max_60min_00.50", 60, 1], 3: ["MESH_Max_60min_00.50", 60, 3], 6: ["MESH_Max_360min_00.50", 360, 1], 12: ["MESH_Max_360min_00.50", 360, 2], 24: ["MESH_Max_1440min_00.50", 1440, 1] }, rain: Object.fromEntries([3, 6, 12, 24].map(h => [h, [`MultiSensor_QPE_${String(h).padStart(2, 0)}H_Pass${h < 12 ? 1 : 2}_00.00`, h * 60, 1]])) };
+  function fileList(what, hours, now) {
+    const [name, minutes, many] = FILES[what][hours], [day, clock] = new Date(now - (4 * 60 + minutes * (many - 1)) * 60e3).toISOString().replace(/[-:]/g, "").split("T");
     return get(HAIL, { "list-type": 2, prefix: `CONUS/${name}/`, "start-after": `CONUS/${name}/${day}/MRMS_${name}_${day}-${clock.slice(0, 6)}` });
   }
-  const newestHail = xml => { const key = [...xml.matchAll(/<Key>([^<]+\.grib2\.gz)<\/Key>/g)].map(m => m[1]).sort().at(-1); if (!key) throw Error("no hail file"); return HAIL + key };
+  // The newest file and, where one does not cover it all, those before it
+  function newestFiles(what, hours, xml) {
+    const all = [...xml.matchAll(/<Key>([^<]+_(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)(\d\d)\.grib2\.gz)<\/Key>/g)].map(([, key, y, m, d, h, i, s]) => [Date.UTC(y, m - 1, d, h, i, s), HAIL + key]).sort((a, b) => a[0] - b[0]), [, minutes, many] = FILES[what][hours]; if (!all.length) throw Error("no file");
+    return Array.from({ length: many }, (_, k) => { const t = all.at(-1)[0] - k * minutes * 60e3, best = all.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a); if (Math.abs(best[0] - t) > 40 * 60e3) throw Error("a file is missing"); return best[1] });
+  }
   // { time, cells: [[mm, west, south, east, north] in degrees, smallest first] }
   async function readHail(file) {
+    const cells = [], { time } = await readGrid(file, grid => { const least = Math.ceil((MIN_HAIL * grid.over - grid.from) / grid.by); return (raw, y) => { for (let c = 0; c < grid.wide; c++) if (raw[c] >= least) { const lon = grid.west + (c - .5) * grid.dx, lat = grid.north - (y - .5) * grid.dy; cells.push([(grid.from + raw[c] * grid.by) / grid.over, lon, lat - grid.dy, lon + grid.dx, lat]) } } });
+    return { time, cells: cells.sort((a, c) => a[0] - c[0]) };
+  }
+  // { time, wide, high, west, north, dx, dy, cells }: millimeters in one byte each
+  async function readTotals(file) {
+    let cells, code; const grid = await readGrid(file, g => { cells = new Uint8Array(g.wide * g.high); code = Uint8Array.from({ length: 65536 }, (_, i) => { const mm = (g.from + i * g.by) / g.over; return mm < 0 ? 255 : Math.min(254, Math.round(16 * Math.sqrt(mm))) }); return (raw, y) => { const at = y * g.wide; for (let c = 0; c < g.wide; c++) cells[at + c] = code[raw[c]] } });
+    return { ...grid, cells };
+  }
+  // A file's grid, row by row
+  async function readGrid(file, start) {
     const open = (parts, kind) => new Blob(parts).stream().pipeThrough(new DecompressionStream(kind));
     let b = new Uint8Array(file); if (b[0] === 31 && b[1] === 139) b = new Uint8Array(await new Response(open([b], "gzip")).arrayBuffer());
     const d = new DataView(b.buffer, b.byteOffset, b.length), need = (ok, what) => { if (!ok) throw Error("hail file: " + what) }, signed = at => { const v = d.getUint16(at); return v & 32768 ? -(v & 32767) : v };
@@ -170,11 +223,11 @@
     need(time && grid && scale && png, "parts");
     const deep = b[png + 24] / 8, wide = grid.wide * deep, data = []; need(d.getUint32(png + 16) === grid.wide && d.getUint32(png + 20) === grid.high && (deep === 1 || deep === 2) && b[png + 25] === 0 && b[png + 28] === 0, "picture");
     for (let i = png + 8; ;) { const n = d.getUint32(i), kind = d.getUint32(i + 4); if (kind === 0x49454e44) break; if (kind === 0x49444154) data.push(b.subarray(i + 8, i + 8 + n)); i += n + 12; need(i + 8 < b.length, "picture length") }
-    // The rows are undone as they arrive, and only the cells with hail are kept: the whole grid would take 50 MB
-    const least = Math.ceil((MIN_HAIL * scale.over - scale.from) / scale.by), cells = []; let row = new Uint8Array(wide), above = new Uint8Array(wide), filter = -1, x = 0, y = 0;
+    // The rows are undone as they arrive: the whole grid would take 50 MB
+    Object.assign(grid, scale); const each = start(grid), raw = new Uint16Array(grid.wide); let row = new Uint8Array(wide), above = new Uint8Array(wide), filter = -1, x = 0, y = 0;
     const reader = open(data, "deflate").getReader();
-    for (let got; !(got = await reader.read()).done;) {
-      const v = got.value;
+    let busy = performance.now(); for (let got; !(got = await reader.read()).done;) {
+      const v = got.value; if (performance.now() - busy > 40) { await new Promise(r => setTimeout(r)); busy = performance.now() }   // the page goes on in between
       for (let i = 0; i < v.length;) {
         if (filter < 0) { filter = v[i++]; continue }
         const n = Math.min(wide - x, v.length - i), end = x + n;
@@ -187,15 +240,13 @@
         }
         x = end; i += n;
         if (x < wide) continue;
-        for (let c = 0; c < grid.wide; c++) {
-          const raw = deep === 1 ? row[c] : row[2 * c] << 8 | row[2 * c + 1];
-          if (raw >= least) { const lon = grid.west + (c - .5) * grid.dx, lat = grid.north - (y - .5) * grid.dy; cells.push([(scale.from + raw * scale.by) / scale.over, lon, lat - grid.dy, lon + grid.dx, lat]) }
-        }
+        for (let c = 0; c < grid.wide; c++) raw[c] = deep === 1 ? row[c] : row[2 * c] << 8 | row[2 * c + 1];
+        each(raw, y);
         [row, above] = [above, row]; x = 0; y++; filter = -1;
       }
     }
     need(y === grid.high && x === 0, "rows");
-    return { time, cells: cells.sort((a, c) => a[0] - c[0]) };
+    return { time, ...grid };
   }
   // Where those cells are on a picture of a view: [mm, x, y, width, height], at least 2 pixels wide
   function hailBoxes(cells, { box: [w, , e, n], size: [wide] }) {
@@ -204,7 +255,7 @@
   }
 
   // Snow that has fallen: Snow Stake's layer, squares of 256 pixels up to zoom 7. A square that is not there has no snow, if its layer has an "ok" file
-  const SNOW = "https://snowstake.github.io/", snow = { info: SNOW + "info.json", ok: hours => `${SNOW}values/past-${hours / 24}day/ok`, tile: (hours, { z, x, y }, v) => `${SNOW}tiles/past-${hours / 24}day/${z}/${x}/${y}.png?v=${encodeURIComponent(v)}`, zoom: 7 };
+  const fallen = hours => hours < 24 ? `past-${hours}hour` : `past-${hours / 24}day`, SNOW = "https://snowstake.github.io/", snow = { info: SNOW + "info.json", ok: hours => `${SNOW}values/${fallen(hours)}/ok`, tile: (hours, { z, x, y }, v) => `${SNOW}tiles/${fallen(hours)}/${z}/${x}/${y}.png?v=${encodeURIComponent(v)}`, zoom: 7 };
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z/, "Z");
 
   // Stations, from the Iowa Environmental Mesonet, a file for each network: airports for every state and province, then roads and
@@ -282,5 +333,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, near, apart, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, near, apart, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, layerTimes, RAINS, rainModel, rainCoverages, rainShare, rainAmounts, rainPicture, fileList, newestFiles, readHail, readTotals, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

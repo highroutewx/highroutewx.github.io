@@ -82,9 +82,9 @@ The page reads every service directly; there is no server or scheduled job of ou
 | Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes: drawn by the page as a glow with bolts |
 
 | Satellite loop | NASA GIBS, GOES West and East GeoColor (`GOES-West_ABI_GeoColor`, `GOES-East_ABI_GeoColor`) | US and Canada; every 10 minutes with gaps, about 50 minutes behind. The satellite nearer to the middle of the view. Infrared (`Band13_Clean_Infrared`) is turned from NASA's colors back into cloud top temperatures and redrawn, clear above -22 °C. Shares the radar's player; the radar's times lead when both are on |
-| Recent rain | ECCC precipitation analysis: HRDPA 2.5 km where it covers the whole view, RDPA 10 km elsewhere | 6 or 24 hours, with melted snow; US and Canada. NOAA's MRMS rainfall was left out: radar only, which misses much in mountains |
+| Recent rain | NOAA MRMS `MultiSensor_QPE` (radar, gauges and a model, 1 km, to 55° north; first pass for 3 and 6 hours, second for 12 and 24), times the rain share of ECCC's HRDPS (2.5 km, north of about 39°) or RDPS (10 km) | 3, 6, 12 or 24 hours, without snow. Farther north the models' own rain |
 | Recent snow | Snow Stake's published squares (`past-1day` to `past-3day`) | 24, 48 or 72 hours |
-| Recent hail | NOAA MRMS `MESH_Max_60min` and `MESH_Max_1440min`, public files on AWS, read by the page | Lower 48 states. Estimated from radar: high peaks can show false hail |
+| Recent hail | NOAA MRMS `MESH_Max_60min`, `MESH_Max_360min` and `MESH_Max_1440min` (3 and 12 hours are put together from several), public files on AWS, read by the page | Lower 48 states. Estimated from radar: high peaks can show false hail |
 | State and province lines | Natural Earth 1:10m (`borders.json`, made by `tests/borders.py`) | Terrain map only, below zoom 10 |
 
 ### Stage 2 as built (sources checked December 22, 2026)

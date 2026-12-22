@@ -134,30 +134,35 @@ function airKey() {
 function airLayer() { airTime = null; airNote = ""; airKey(); drawAir() }
 
 // ---- What fell in the last hours or days: one of rain, snow and hail at a time
-const HAILS = [[.25, "#fff3a0"], [.5, "#ffd24a"], [.75, "#ff9d2e"], [1, "#ff5a36"], [1.5, "#e0218a"], [2, "#a03cff"], [3, "#ffffff"]], RAINS = [[2, "#a7caff"], [5, "#7aacfe"], [10, "#32a4ee"], [20, "#1ecadd"], [30, "#29e4d4"], [40, "#3cf6c0"], [50, "#7dfe82"], [60, "#f8f800"], [80, "#fe4500"], [100, "#b80000"]];
-const LONG = { rain: [6, 24], snow: [24, 48, 72], hail: [1, 24] };
+const HAILS = [[.25, "#fff3a0"], [.5, "#ffd24a"], [.75, "#ff9d2e"], [1, "#ff5a36"], [1.5, "#e0218a"], [2, "#a03cff"], [3, "#ffffff"]];
+const LONG = { rain: [3, 6, 12, 24], snow: [24, 48, 72], hail: [1, 3, 6, 12, 24] };
 let until = null, snowLook = null, snowing = null;
 const held = new Map();   // answers that serve for 5 minutes, as they do not depend on the view
 function hold(key, make) { const had = held.get(key); if (had && Date.now() - had.at < 5 * MINUTE) return had.got; const got = make().catch(e => { held.delete(key); throw e }); held.set(key, { at: Date.now(), got }); return got }
+const big = new Map(), kept = (url, make) => { let got = big.get(url); if (!got) { got = make().catch(e => { big.delete(url); throw e }); if (big.size > 7) big.delete(big.keys().next().value) } big.delete(url); big.set(url, got); return got };   // the last few files
 const same = (what, hours) => () => live("recent") && set.what === what && set[what] === hours;
 function ending(t) { until = t; recentKey() }
-const drawRecent = still("recent", "recent", .65, async v => {
+const drawRecent = still("recent", "recent", .9, async v => {
   const what = set.what, hours = set[what], still_ = same(what, hours);
+  const files = async read => { const urls = W.newestFiles(what, hours, await hold(`list ${what}${hours}`, () => fetched(W.fileList(what, hours, Date.now()), "text"))); return Promise.all(urls.map(u => kept(u, async () => read(await fetched(u, "arrayBuffer"))))) };
   if (what === "rain") {
-    const all = await Promise.all(W.rainLayers(v, hours).map(async layer => ({ layer, time: W.readTimes(await hold(layer, () => fetched(W.layerTimes(layer), "text"))).at(-1) ?? 0 }))), { layer, time } = all.sort((a, b) => b.time - a.time)[0];
-    if (!time) throw Error("no time");
-    if (still_()) ending(time); return [W.rain(layer, v, W.iso(time))];
+    const [grid] = await files(W.readTotals); if (!still_()) return [];
+    const ask = W.rainModel(v, hours, grid.time, Date.now()), [rain, all, temp] = await Promise.all(W.rainCoverages(v, ask).map(async u => forecast.whole(await kept(u, () => fetched(u, "arrayBuffer"))))); if (!still_()) return [];
+    ending(grid.time); const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] });
+    c.getContext("2d").putImageData(new ImageData(W.rainPicture(grid, { cols: rain.cols, rows: rain.rows, rain: rain.v, all: all.v, temp: temp.v }, v), ...v.size), 0, 0);
+    return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
   }
   if (what === "hail") {
-    const { time, cells } = await hold("hail" + hours, async () => W.readHail(await fetched(W.newestHail(await fetched(W.hailList(hours, Date.now()), "text")), "arrayBuffer")));
-    if (still_()) ending(time);
-    const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }), x = c.getContext("2d");
+    const got = await files(W.readHail), cells = got.length > 1 ? got.flatMap(g => g.cells).sort((a, b) => a[0] - b[0]) : got[0].cells;
+    if (still_()) ending(got[0].time);
+    const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }), x = c.getContext("2d"); x.globalAlpha = .75;
     for (const [mm, a, b, w, h] of W.hailBoxes(cells, v)) if (a < c.width && b < c.height && a + w > 0 && b + h > 0) { x.fillStyle = HAILS.findLast(([size]) => mm >= size * 25.4 - .01)?.[1] ?? HAILS[0][1]; x.fillRect(a, b, w, h) }
     return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
   }
-  const info = await hold("snow", async () => { const i = await fetched(W.snow.info); if (!i.past?.days.includes(hours / 24)) throw Error("no snow"); return i });
+  const info = await hold("snow", async () => { const i = await fetched(W.snow.info); if (!i.past?.days.includes(1)) throw Error("no snow"); return i });
   if (!still_()) return [];
-  snowLook = info; ending(Date.parse(info.past.end)); snowTiles(hours, info.past.end); return [];
+  if (!snowLook) { LONG.snow.unshift(...info.past.hours ?? []); longer() }   // the shorter ones once Snow Stake has them
+  snowLook = info; if (!LONG.snow.includes(hours)) { set.snow = 24; keep(); longer(); drawRecent(); return [] } ending(Date.parse(info.past.end)); snowTiles(hours, info.past.end); return [];
 });
 const Squares = L.GridLayer.extend({
   createTile(at, done) {
@@ -180,8 +185,8 @@ function recent() {
   $("recent").hidden = !live("recent"); if (!(live("recent") && set.what === "snow")) { snowing?.remove(); snowing = null } trouble("snow"); until = null; recentKey(); drawRecent();
 }
 function recentKey() {
-  $("rtime").replaceChildren(until ? `${set[set.what]} h to ${day(until)}` : "Loading…");
-  const inch = v => String(+v.toFixed(v < 1 ? 2 : 1)).replace(/^0\./, "."), list = set.what === "rain" ? RAINS.map(([mm, c]) => [c, set.cm ? mm : inch(mm / 25.4)]) : set.what === "hail" ? HAILS.map(([size, c]) => [c, set.cm ? Math.round(size * 25.4) : inch(size)]) : (snowLook?.bands ?? []).map((b, i) => [snowLook.colors[i], set.cm ? Math.round(b * 2.54) || "0+" : inch(b)]);
+  $("rtime").textContent = !until ? "Loading…" : Date.now() - until > Math.min(24, set[set.what] + 1) * 3600e3 ? `To ${day(until)}` : ""; $("rtime").hidden = !$("rtime").textContent;   // when it ends, only if that is long ago
+  const inch = v => String(+v.toFixed(v < 1 ? 2 : 1)).replace(/^0\./, "."), list = set.what === "rain" ? W.RAINS.map(([mm, c, , size]) => [c, set.cm ? (mm < 5 ? +mm.toFixed(1) : Math.round(mm)) : inch(size)]) : set.what === "hail" ? HAILS.map(([size, c]) => [c, set.cm ? Math.round(size * 25.4) : inch(size)]) : (snowLook?.bands ?? []).map((b, i) => [snowLook.colors[i], set.cm ? Math.round(b * 2.54) || "0+" : inch(b)]);
   $("recentkey").replaceChildren(el("div", { className: "key" }, ...list.map(([c, t]) => el("span", {}, swatch(c), String(t))), el("span", { textContent: set.cm ? (set.what === "snow" ? "cm" : "mm") : "in" })));
 }
 

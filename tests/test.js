@@ -44,9 +44,16 @@ same([...W.shade(px("#0000e1", "#ffc107"), null, 2, 1, 2, 1, false)], [...W.SHAD
 for (const k of ["rain", "mix", "snow", "freezing"]) assert(new Set(W.SHADES[k].map(String)).size === 14);
 // Recent rain, snow and hail
 same(W.readTimes('<Dimension name="time">2026-12-20T12:00:00Z/2026-12-21T12:00:00Z/PT24H</Dimension>').length, 2);
-same(W.rainLayers({ box: [-13000000, 6000000, -12000000, 7000000] }, 6), ["HRDPA-Prelim_2.5km_Precip-Accum6h"]); same(W.rainLayers({ box: [-13000000, 4500000, -12000000, 5500000] }, 24), ["RDPA-Prelim_10km_Precip-Accum24h-T06Z", "RDPA-Prelim_10km_Precip-Accum24h-T12Z"]);
-assert(new URL(W.hailList(1, Date.UTC(2026, 11, 22, 1))).searchParams.get("start-after").endsWith("/20261221/MRMS_MESH_Max_60min_00.50_20261221-220000"));
-assert(W.newestHail("<Key>a/1.grib2.gz</Key><Key>a/2.grib2.gz</Key>").endsWith("/a/2.grib2.gz")); assert.throws(() => W.newestHail("<x/>"));
+// Rain: what the model is asked for, fine where it reaches; the share that is rain; the picture's amounts
+{ const at = (a, b, c, d) => { const m = v => v / 180 * 20037508.34, y = v => Math.asinh(Math.tan(v * Math.PI / 180)) * 6378137; return [m(a), y(b), m(c), y(d)] }, end = Date.UTC(2026, 11, 22, 16), now = end + 3600e3, ask = (box, h) => W.rainModel({ box: at(...box) }, h, end, now), clock = t => W.iso(t).slice(5, 13);
+  const north = ask([-122, 46, -120, 48], 3), south = ask([-108, 37, -106, 39], 3); same([north.cell, clock(north.run), clock(north.end), north.layers[0]], [2500, "12-22T12", "12-22T16", "HRDPS.CONTINENTAL.DIAG_RN_PT3H"]); same([south.cell, clock(south.end), south.layers[1]], [10000, "12-22T15", "RDPS_10km_Precip-Accum3h"]); same(clock(ask([-122, 46, -120, 48], 24).run), "12-21T12"); same(ask([-125, 25, -70, 50], 3).cell, 10000); same(ask([-80, 43, -75, 46], 3).cell, 2500);
+  same([[2, 4, -5], [0, 0, 5], [0, 0, 1], [.1, .2, -3], [5, 4, 9]].map(a => W.rainShare(...a)), [.5, 1, .5, 0, 1]);
+  const v = { box: at(-100, 40, -99, 41), size: [40, 40] }, cells = (code) => ({ wide: 400, high: 400, west: -101.5, north: 42.5, dx: .01, dy: .01, cells: new Uint8Array(160000).fill(code) }), model = (rain, all, temp) => ({ cols: 4, rows: 4, rain: new Float32Array(16).fill(rain), all: new Float32Array(16).fill(all), temp: new Float32Array(16).fill(temp) }), middle = (g, m) => +W.rainAmounts(g, m, v)[820].toFixed(2);
+  same([middle(cells(64), model(4, 4, 9)), middle(cells(64), model(1, 4, 0)), middle(cells(64), model(0, 4, -9)), middle(cells(255), model(3, 4, 1)), middle(cells(0), model(3, 4, 1))], [16, 4, 0, 3, 0]);   // measured, half snow, all snow, not measured, dry
+  const p = W.rainPicture(cells(64), model(4, 4, 9), v); same([...p.slice(3280, 3284)], [11, 132, 32, 255]); }
+assert(new URL(W.fileList("hail", 1, Date.UTC(2026, 11, 22, 1))).searchParams.get("start-after").endsWith("/20261221/MRMS_MESH_Max_60min_00.50_20261221-210000"));
+{ const list = (...times) => times.map(t => `<Key>a/M_${t}.grib2.gz</Key>`).join(""); same(W.newestFiles("hail", 1, list("20261222-010000", "20261222-020000")).map(u => u.slice(-24)), ["M_20261222-020000.grib2.gz".slice(-24)]);
+  same(W.newestFiles("hail", 3, list("20261221-235800", "20261222-000000", "20261222-010000", "20261222-020000")).map(u => u.slice(-15, -9)), ["020000", "010000", "000000"]); assert.throws(() => W.newestFiles("hail", 3, list("20261222-020000"))); assert.throws(() => W.newestFiles("rain", 3, "<x/>")) }
 const [box] = W.hailBoxes([[30, 0, 0, 90, 60]], { box: [0, 0, 20037508.34, 20037508.34], size: [1000, 1000] }); assert(Math.abs(box[1]) < .01 && Math.abs(box[3] - 500) < .01 && Math.abs(box[2] + box[4] - 1000) < .01);
 // Units and wind directions
 same([W.units(true).temp(14), W.units(false).temp(-3.6), W.units(true).wind(10), W.units(false).wind(10)], ["-10°", "-4°", 19, 12]); same([0, 359, 45, 200].map(W.compass), ["N", "N", "NE", "SSW"]);
