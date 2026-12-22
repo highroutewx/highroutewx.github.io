@@ -8,7 +8,7 @@ const BASE = {
   usgs: ["USGS topo", () => [sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })]],
   photo: ["Satellite", () => [sheet("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", { maxNativeZoom: 15, attribution: '<a href="https://cloudless.eox.at">EOxCloudless</a> by EOX (Copernicus Sentinel data 2016)' }),
     sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", { zIndex: 2, minZoom: 10, bounds: [[24, -125], [49.4, -66.5]], attribution: "USGS The National Map" })]],
-  snow: ["Recent snow cover", () => []] };
+  snow: ["Recent satellite", () => []] };
 if (!BASE[set.base]) set.base = "terrain";
 const pictures = () => !offline.off() && (set.base === "photo" || set.base === "snow"), ground = L.layerGroup().addTo(map);
 
