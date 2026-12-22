@@ -1,6 +1,6 @@
 // Roads, trails, lifts, borders and names to lay over satellite pictures. Drawn by MapLibre from OpenFreeMap's
 // OpenStreetMap data: light lines with a dark edge and white lettering, so they show on forest, snow and forecast colors.
-// The same as in Snow Stake
+// Like in Snow Stake, but the trails come from base.js, in the same look on every map
 globalThis.featureLayer = (() => {
   const CDN = "https://cdn.jsdelivr.net/npm/";
   const FILES = [["maplibre-gl@5.24.2/dist/maplibre-gl.js", "sha384-X6kbdejl82fAIaiA17OIV7LfhWyT6rQvwuUjE6h1+vcrMM+DMjVkzy6lgHDrNksF"], ["@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js", "sha384-tXYNKOHx4T02jMP7YYCtBxPIv1B5gaA5mcVPBzqMp6d7VzWzxJgI2aWF/nJLrQdS"]];
@@ -36,8 +36,8 @@ globalThis.featureLayer = (() => {
     layers: [
       line("state", "boundary", ["all", ["==", ["get", "admin_level"], 4], ["!=", ["get", "maritime"], 1]], 3, "rgba(255,255,255,.75)", [3, .6, 10, 1.6], [4, 2]),
       line("country", "boundary", ["all", ["==", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]], 2, WHITE, [3, 1, 10, 2.4]),
-      ...ROADS.map(([id, filter, from, , width]) => line(id + "-edge", "transportation", filter, from, EDGE, wider(width, 1.4))),
-      ...ROADS.map(([id, filter, from, color, width, dash]) => line(id, "transportation", filter, from, color, width, dash)),
+      ...ROADS.filter(([id]) => !["track", "path"].includes(id)).map(([id, filter, from, , width]) => line(id + "-edge", "transportation", filter, from, EDGE, wider(width, 1.4))),
+      ...ROADS.filter(([id]) => !["track", "path"].includes(id)).map(([id, filter, from, color, width, dash]) => line(id, "transportation", filter, from, color, width, dash)),
       label("water", "water_name", 8, name, [8, 11, 14, 14], { filter: ["==", ["geometry-type"], "Point"], font: "Italic", color: "#bfe4ff" }),
       label("stream", "waterway", 13, name, [13, 10.5, 16, 13], { layout: along, font: "Italic", color: "#bfe4ff" }),
       label("trail-name", "transportation_name", 13, name, [13, 10.5, 17, 13], { filter: is("path", "track"), layout: along, color: "#dbe3d1" }),

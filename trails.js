@@ -7,7 +7,7 @@ globalThis.trails = (() => {
 
   // ---- The roads and trails of one tile: [{ kind, slow, level, points: [x, y, …] }], cut at the tile's edge
   const SLOW = { path: 1, track: 1, pedestrian: 1, service: 1.1, minor: 1.1, tertiary: 1.2, secondary: 1.4, primary: 1.7, trunk: 3, busway: 3 };   // how much longer a walker would go to avoid it
-  function read(buffer, tx, ty, streams) {   // streams: the zoom of the tile, to read its rivers and streams instead: [[x, y, …], …]
+  function read(buffer, tx, ty, streams, all) {   // all: also what nobody may walk on, such as motorways, to draw it. streams: the zoom of the tile, to read its rivers and streams instead: [[x, y, …], …]
     const layer = streams ? "waterway" : "transportation", times = streams ? 2 ** (Z - streams) : 1;
     const b = new Uint8Array(buffer), dv = new DataView(b.buffer, b.byteOffset, b.byteLength), words = new TextDecoder(); let p = 0;
     const int = () => { let v = 0, m = 1, c; do { c = b[p++]; v += (c & 127) * m; m *= 128 } while (c > 127); return v };
@@ -23,7 +23,7 @@ globalThis.trails = (() => {
       });
       for (const f of found) {
         if (f.type !== 2) continue; const tag = {}; for (let i = 0; i < f.tags.length; i += 2) tag[names[f.tags[i]]] = values[f.tags[i + 1]];
-        let slow = streams ? tag.brunnel === "tunnel" ? 0 : 1 : SLOW[tag.class]; if (!slow || tag.foot === "no") continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
+        let slow = streams ? tag.brunnel === "tunnel" ? 0 : 1 : SLOW[tag.class] ?? (all && tag.class === "motorway" ? 9 : 0); if (!slow || tag.foot === "no" && !all) continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
         const level = tag.brunnel === "bridge" ? 1 : tag.brunnel === "tunnel" ? -1 : 0, m = SIDE / extent * times; let x = 0, y = 0, line = null;
         const close = () => { if (streams) { if (line?.length > 2) out.push(line) } else if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push({ kind: tag.subclass || tag.class, slow, level, points }) };
         for (let i = 0; i < f.shape.length;) { const op = f.shape[i] & 7, count = f.shape[i++] >>> 3; for (let c = 0; c < count && op < 3; c++) { const a = f.shape[i++], d = f.shape[i++]; x += (a >>> 1) ^ -(a & 1); y += (d >>> 1) ^ -(d & 1); if (op === 1) { close(); line = [] } line.push(Math.round(tx * SIDE * times + x * m), Math.round(ty * SIDE * times + y * m)) } } close();

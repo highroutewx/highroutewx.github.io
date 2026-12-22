@@ -39,20 +39,28 @@ async function pictureDate() {   // when the picture in the middle of the map wa
 }
 day.onchange = recentPictures;
 
-// ---- Trails, stronger than the maps show them: from OpenFreeMap's tiles, which have them from zoom 12 and all of them at 14
-map.createPane("paths").style.cssText = "z-index:344;pointer-events:none";
-const TRAILS = new Set(["path", "footway", "bridleway", "cycleway", "steps", "track"]), squares = new Map(); let planet = null;
-const walks = (z, x, y) => {   // the trails of one tile; the last ones are kept
+// ---- Trails and roads, stronger than the maps show them, in the same dark ink and white: trails as dark dashes on white, roads as white with dark edges.
+// From OpenFreeMap's tiles, which have trails from zoom 12 and all of them at 14. Under the names that lie over the pictures (features.js), which has roads of its own
+map.createPane("paths").style.cssText = "z-index:342;pointer-events:none";
+const INK = "#1c1f22", TRAILS = new Set(["path", "footway", "bridleway", "cycleway", "steps", "track"]), ROADS = { service: [1.6, 15, .7], minor: [2.2, 13, .8], tertiary: [3, 12, 1.8], secondary: [3.4, 12, 1.9], primary: [4, 12, 2], trunk: [4.4, 12, 2], motorway: [4.8, 12, 2] }, squares = new Map(); let planet = null;   // the width at zoom 14, the first zoom, and how strong the edges are
+const walks = (z, x, y) => {   // the trails and roads of one tile; the last ones are kept
   const k = `${z}/${x}/${y}`; let q = squares.get(k); if (q) { squares.delete(k); squares.set(k, q); return q }
-  q = (async () => { const url = (await (planet ??= fetched("https://tiles.openfreemap.org/planet").catch(e => { planet = null; throw e }))).tiles[0], r = await fetch(url.replace("{z}", z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return []; if (!r.ok) throw Error(r.status); return trails.read(await r.arrayBuffer(), x, y).filter(t => TRAILS.has(t.kind) && t.slow < 4) })();
+  q = (async () => { const url = (await (planet ??= fetched("https://tiles.openfreemap.org/planet").catch(e => { planet = null; throw e }))).tiles[0], r = await fetch(url.replace("{z}", z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return []; if (!r.ok) throw Error(r.status); return trails.read(await r.arrayBuffer(), x, y, 0, true).filter(t => TRAILS.has(t.kind) ? t.slow < 4 : ROADS[t.kind] && t.level >= 0) })();
   q.catch(() => squares.delete(k)); squares.set(k, q); if (squares.size > 150) squares.delete(squares.keys().next().value); return q;
 };
 const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
   const sharp = Math.min(3, devicePixelRatio || 1), c = el("canvas", { width: 256 * sharp, height: 256 * sharp }), up = 2 ** Math.max(0, z - 14), tx = Math.floor(x / up), ty = Math.floor(y / up);
   walks(Math.min(z, 14), tx, ty).then(all => {
-    const g = c.getContext("2d"), k = 256 * up / trails.SIDE, wide = z < 13 ? 1.5 : z < 14 ? 2 : z < 15 ? 2.5 : 3.2, shape = list => { const p = new Path2D(); for (const { points: q } of list) for (let i = 0; i < q.length; i += 2) p[i ? "lineTo" : "moveTo"]((q[i] - tx * trails.SIDE) * k, (q[i + 1] - ty * trails.SIDE) * k); return p };
-    g.scale(sharp, sharp); g.translate((tx * up - x) * 256, (ty * up - y) * 256); g.lineJoin = "round"; g.lineCap = "round"; const foot = shape(all.filter(t => t.kind !== "track")), track = shape(all.filter(t => t.kind === "track"));
-    g.strokeStyle = "#04130c"; g.globalAlpha = .8; g.lineWidth = wide + 2.4; g.stroke(foot); g.lineWidth = wide + 1.4; g.stroke(track); g.globalAlpha = 1; g.strokeStyle = "#ff8a1f"; g.lineWidth = wide; g.stroke(foot); g.lineCap = "butt"; g.setLineDash([7, 4]); g.lineWidth = wide * .8; g.stroke(track); done(null, c);
+    const g = c.getContext("2d"), k = 256 * up / trails.SIDE, grow = z < 13 ? .7 : z < 14 ? .85 : z < 15 ? 1 : z < 16 ? 1.3 : 1.7, shape = list => { const p = new Path2D(); for (const { points: q } of list) for (let i = 0; i < q.length; i += 2) p[i ? "lineTo" : "moveTo"]((q[i] - tx * trails.SIDE) * k, (q[i + 1] - ty * trails.SIDE) * k); return p };
+    const line = (p, color, width, alpha = 1) => { g.strokeStyle = color; g.lineWidth = width; g.globalAlpha = alpha; g.stroke(p) };
+    g.scale(sharp, sharp); g.translate((tx * up - x) * 256, (ty * up - y) * 256); g.lineJoin = g.lineCap = "round";
+    if (this.options.roads) {   // only the edges: the middle stays the map's own, with the names on it
+      const roads = Object.entries(ROADS).filter(([, [, from]]) => z >= from).map(([kind, [w, , edge]]) => [shape(all.filter(t => t.kind === kind)), w * grow, edge]); for (const [p, w, edge] of roads) line(p, INK, w + edge * Math.sqrt(grow), Math.min(1, edge * .7)); g.globalCompositeOperation = "destination-out"; for (const [p, w] of roads) line(p, "#000", w); g.globalCompositeOperation = "source-over"; for (const [p, w] of roads) line(p, "#fff", w, .45);
+    }
+    // In towns, where many footways are sidewalks, those are fainter until close up
+    const town = z < 16 && all.filter(t => t.kind === "minor" || t.kind === "service").length > 60, walk = t => town && (t.kind === "footway" || t.kind === "steps"), trail = t => TRAILS.has(t.kind) && t.kind !== "track", wide = 1.5 * grow, dash = Math.sqrt(grow);
+    for (const [p, long, seen] of [[shape(all.filter(walk)), 4, .4], [shape(all.filter(t => t.kind === "track")), 9, 1], [shape(all.filter(t => trail(t) && !walk(t))), 5, 1]]) { g.setLineDash([]); g.lineCap = "round"; line(p, "#fff", wide + 1.5, .6 * seen); g.lineCap = "butt"; g.setLineDash([long * dash, 3]); line(p, INK, wide, seen) }
+    done(null, c);
   }, e => done(e, c)); return c;
 } });
 const strength = () => { map.getPane("paths").style.opacity = set.mode === "route" ? 1 : .55 }; document.addEventListener("mode", strength); strength();   // lighter under the weather
@@ -61,13 +69,13 @@ const strength = () => { map.getPane("paths").style.opacity = set.mode === "rout
 [["contours", 341], ["features", 343]].forEach(([p, z]) => { map.createPane(p).style.cssText = `z-index:${z};pointer-events:none` });
 let library; const drawing = () => library ??= new Promise((done, fail) => document.head.append(el("script", { src: "features.js", onload: done, onerror: () => fail(Error("features.js")) }))).catch(e => { library = null; throw e });
 const TOPS = {
-  paths: { text: " Highlight trails", from: 12, always: true, make: async () => new Paths({ pane: "paths", minZoom: 12, maxZoom: 22 }), failed: "", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
-  features: { text: " Roads, trails and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
+  paths: { text: " Bold trails and roads", from: 12, always: true, make: async kind => new Paths({ pane: "paths", minZoom: 12, maxZoom: 22, roads: kind === "roads" }), failed: "", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
+  features: { text: " Roads and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   contours: { text: " Contour lines", from: 10, make: unit => featureLayer.contours("contours", unit), failed: "Contour lines could not be loaded.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' } };
 for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
 function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
 async function top(k) {
-  const t = TOPS[k], unit = t.always ? "any" : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = "";
+  const t = TOPS[k], unit = t.always ? pictures() ? "trails" : "roads" : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
   if (!on() || t.unit !== unit) off(t); if (!on()) return;
   try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit) } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }
