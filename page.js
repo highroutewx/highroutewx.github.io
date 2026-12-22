@@ -5,6 +5,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
 const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
 if (set.on.fronts === undefined) set.on.fronts = true;
+for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;   // heights and precipitation each have a unit of their own
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const keep = () => { try { localStorage.setItem("highroute", JSON.stringify(set)) } catch { } };
 const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return r[kind]() };
@@ -151,8 +152,8 @@ function recent() {
 }
 function recentKey() {
   $("rtime").replaceChildren(until ? `${set[set.what]} h to ${day(until)}` : "Loading…");
-  const inch = v => String(+v.toFixed(v < 1 ? 2 : 1)).replace(/^0\./, "."), list = set.what === "rain" ? RAINS.map(([mm, c]) => [c, set.metric ? mm : inch(mm / 25.4)]) : set.what === "hail" ? HAILS.map(([size, c]) => [c, set.metric ? Math.round(size * 25.4) : inch(size)]) : (snowLook?.bands ?? []).map((b, i) => [snowLook.colors[i], set.metric ? Math.round(b * 2.54) || "0+" : inch(b)]);
-  $("recentkey").replaceChildren(el("div", { className: "key" }, ...list.map(([c, t]) => el("span", {}, swatch(c), String(t))), el("span", { textContent: set.metric ? (set.what === "snow" ? "cm" : "mm") : "in" })));
+  const inch = v => String(+v.toFixed(v < 1 ? 2 : 1)).replace(/^0\./, "."), list = set.what === "rain" ? RAINS.map(([mm, c]) => [c, set.cm ? mm : inch(mm / 25.4)]) : set.what === "hail" ? HAILS.map(([size, c]) => [c, set.cm ? Math.round(size * 25.4) : inch(size)]) : (snowLook?.bands ?? []).map((b, i) => [snowLook.colors[i], set.cm ? Math.round(b * 2.54) || "0+" : inch(b)]);
+  $("recentkey").replaceChildren(el("div", { className: "key" }, ...list.map(([c, t]) => el("span", {}, swatch(c), String(t))), el("span", { textContent: set.cm ? (set.what === "snow" ? "cm" : "mm") : "in" })));
 }
 
 // ---- Radar loop. The newest picture loads first, the others when the loop is played or moved
@@ -277,7 +278,7 @@ const swatch = c => { const i = el("i"); i.style.background = c; return i };
 function radarKey() {
   $("radarkey").replaceChildren(set.kind === "type"
     ? el("div", { className: "key types" }, ...[["Rain", "rain"], ["Mix", "mix"], ["Snow", "snow"], ["Freezing rain", "freezing"], ["Hail", "hail"]].map(([t, k]) => [t, ...(k === "hail" ? [0] : [0, 3, 5, 8, 10, 13]).map(i => `rgb(${W.SHADES[k][i]})`)]).map(([t, ...c]) => el("span", {}, el("u", {}, ...c.map(swatch)), t)), el("span", {}, swatch(""), "No radar"))
-    : el("div", { className: "key" }, ...[["#98cbff", .1], ["#0098ff", 1], ["#00ff66", 2], ["#00cb00", 4], ["#009800", 8], ["#006600", 12], ["#ffff00", 16], ["#ffcb00", 24], ["#ff9800", 32], ["#ff6600", 50], ["#ff0000", 64], ["#ff0098", 100]].map(([c, mm]) => el("span", {}, swatch(c), String(set.metric ? mm : +(mm / 25.4).toFixed(mm < 1 ? 3 : mm < 13 ? 2 : 1)).replace(/^0\./, "."))), el("span", { textContent: set.metric ? "mm/h" : "in/h" })));
+    : el("div", { className: "key" }, ...[["#98cbff", .1], ["#0098ff", 1], ["#00ff66", 2], ["#00cb00", 4], ["#009800", 8], ["#006600", 12], ["#ffff00", 16], ["#ffcb00", 24], ["#ff9800", 32], ["#ff6600", 50], ["#ff0000", 64], ["#ff0098", 100]].map(([c, mm]) => el("span", {}, swatch(c), String(set.cm ? mm : +(mm / 25.4).toFixed(mm < 1 ? 3 : mm < 13 ? 2 : 1)).replace(/^0\./, "."))), el("span", { textContent: set.cm ? "mm/h" : "in/h" })));
   const last = $("radarkey").querySelector(".types span:last-child i"); if (last) last.className = "none";
 }
 function lightKey() {
@@ -292,7 +293,8 @@ function choice(id, options, key, then) {
   $(id).replaceChildren(...options.map(([value, textContent]) => el("button", { textContent, onclick() { if (set[key] === value) return; set[key] = value; paint(); keep(); then() } }))); paint();
 }
 const newRadar = () => { radarKey(); times = []; area = null; radarTimes() };
-choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", () => { radarKey(); recentKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) });
+const newUnits = () => { radarKey(); recentKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) };
+choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", newUnits); choice("highs", [[false, "Feet"], [true, "Meters"]], "meters", newUnits); choice("falls", [[false, "Inches"], [true, "cm, mm"]], "cm", newUnits);
 choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
 choice("what", [["rain", "Rain"], ["snow", "Snow"], ["hail", "Hail"]], "what", () => { longer(); recent() }); longer();

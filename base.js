@@ -48,7 +48,7 @@ const TOPS = {
 for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
 function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
 async function top(k) {
-  const t = TOPS[k], unit = set.metric ? "m" : "ft", on = () => set[k] && pictures() && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !pictures(); t.note.textContent = "";
+  const t = TOPS[k], unit = set.meters ? "m" : "ft", on = () => set[k] && pictures() && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !pictures(); t.note.textContent = "";
   if (!on() || t.unit !== unit) off(t); if (!on()) return;
   try { if (t.unit !== unit) { await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit) } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }

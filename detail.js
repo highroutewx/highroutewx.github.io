@@ -2,9 +2,9 @@
 "use strict";
 (() => {
 const FC = forecast, HOUR = FC.HOUR, DAY = 24 * HOUR, { amount: rough, svg, when, windRow, bandOf, spotData, outlookLines } = shared, box = $("detail"); let mine = 0, pushed = false, again = null;
-const amount = (v, snow) => { const inch = v / 2.54; return !snow ? rough(v, snow) : set.metric ? (v < .1 ? "0" : `${v < 3 ? v.toFixed(1) : Math.round(v)} cm`) : inch < .05 ? "0" : `${inch < 3 ? inch.toFixed(1) : Math.round(inch)}"` };
+const amount = (v, snow) => { const inch = v / 2.54; return !snow ? rough(v, snow) : set.cm ? (v < .1 ? "0" : `${v < 3 ? v.toFixed(1) : Math.round(v)} cm`) : inch < .05 ? "0" : `${inch < 3 ? inch.toFixed(1) : Math.round(inch)}"` };
 const TIP = "Drag across a graph to look closer; double-tap for all 15 days.", mph = k => k * (set.metric ? 1.852 : 1.15078), degrees = f => set.metric ? (f - 32) / 1.8 : f;
-const height = m => m == null ? "" : set.metric ? `${Math.round(m)} m` : `${Math.round(m * 3.28084).toLocaleString()} ft`;
+const height = m => m == null ? "" : set.meters ? `${Math.round(m)} m` : `${Math.round(m * 3.28084).toLocaleString()} ft`;
 function daysOf(hours) {   // calendar days; an amount belongs to the hour before its time
   const all = new Map(); for (const h of hours) { const key = new Date(h.t - 1).toDateString(); if (!all.has(key)) all.set(key, []); all.get(key).push(h) } return [...all.values()].filter(d => d.length > 2 || all.size === 1);
 }
@@ -38,8 +38,8 @@ function graphs(hours, u) {
   function fell(p, key, part) {   // bars; key: the snow, or the water that is not snow
     const long = (view[1] - view[0]) / HOUR, by = long <= 50 ? 1 : long <= 100 ? 3 : long <= 200 ? 6 : 12, snowy = key === "snow", size = h => snowy ? h.snow : FC.total([h], 1).rain, bars = new Map();
     for (const h of part) { const start = new Date(h.t - 1); start.setMinutes(0, 0, 0); start.setHours(Math.floor(start.getHours() / by) * by); const k = +start, b = bars.get(k) ?? { t: k, v: 0, top: 0, kind: 0 }, v = size(h); b.v += v; if (v > b.top) { b.top = v; b.kind = h.kind === 2 ? 1 : h.kind } bars.set(k, b) }
-    const list = [...bars.values()], sum = list.reduce((a, b) => a + b.v, 0), least = snowy ? .1 : .1, conv = v => set.metric ? v : snowy ? v / 2.54 : v / 25.4; p.s.style.display = sum < least ? "none" : ""; if (sum < least) return tell(p, "None", " expected in this time");
-    const Y = frame(p, 0, Math.max(...list.map(b => conv(b.v)), set.metric ? 1 : snowy ? .5 : .1), 3, ""), on = hover === null ? null : list.find(b => hover > b.t && hover <= b.t + by * HOUR);
+    const list = [...bars.values()], sum = list.reduce((a, b) => a + b.v, 0), least = snowy ? .1 : .1, conv = v => set.cm ? v : snowy ? v / 2.54 : v / 25.4; p.s.style.display = sum < least ? "none" : ""; if (sum < least) return tell(p, "None", " expected in this time");
+    const Y = frame(p, 0, Math.max(...list.map(b => conv(b.v)), set.cm ? 1 : snowy ? .5 : .1), 3, ""), on = hover === null ? null : list.find(b => hover > b.t && hover <= b.t + by * HOUR);
     for (const b of list) if (b.v >= .03) { const a = Math.max(M.l, X(b.t)) + .6, z = Math.min(W - M.r, X(b.t + by * HOUR)) - .6, h = Math.max(1.5, p.H - M.b - Y(conv(b.v))); if (z > a) p.s.append(svg("rect", { x: a, y: p.H - M.b - h, width: z - a, height: h, rx: Math.min(3, (z - a) / 3), fill: `rgb(${W_.SHADES[snowy ? "snow" : FC.KINDS[b.kind]][snowy ? 6 : b.kind ? 5 : 2]})`, opacity: on && on !== b ? .45 : 1 })) }
     on ? tell(p, amount(on.v, snowy), ` in ${by} h from ${when(on.t)}`) : tell(p, amount(sum, snowy), ` in this time${snowy ? "" : ", melted"}`); if (hover !== null) cross(p, []);
   }
