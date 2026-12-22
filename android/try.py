@@ -90,7 +90,7 @@ if not opened: print("the weather service did not answer, trying again:", page("
 check("the route opens", opened); time.sleep(5); look("route"); online = page(WORDS)
 page("document.querySelector('#trip .keeping button').click()", True); begun = time.time()
 check("the route is saved", until(f"(()=>{{const s={KEPT};return s.doing===null&&['trip-trial1','map-base','map-roads-r-trial1','map-terrain-r-trial1'].every(n=>s.sets[n]?.at&&!s.sets[n].trouble)}})()", 240), f"{time.time()-begun:.0f} s {page('HighRouteApp.kept()')}")
-time.sleep(4); look("saved"); print(page("document.querySelector('#trip .keeping').textContent"))
+time.sleep(4); check("Android asks about notifications", tap("Allow"), front()); time.sleep(2); look("saved"); print(page("document.querySelector('#trip .keeping').textContent"))
 check("a job is planned", APP in shell("dumpsys jobscheduler") and "KeepJob" in shell("dumpsys jobscheduler"))
 page("document.querySelector('#trip .shut').click();document.getElementById('offopen').click()"); time.sleep(2); look("window")
 
