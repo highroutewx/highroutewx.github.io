@@ -403,20 +403,26 @@ function loop() {
 }
 const DRAW = { recent, depth, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
 const repaint = {};   // recent precipitation and snow depth both cover the map: one at a time
-for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 761 ? "Sat" : "Satellite"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent precip"], ["depth", "Snow depth"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"], ["air", "Air"]]) {
-  const b = el("button", { textContent, ...(k === "satellite" ? { title: "Satellite", ariaLabel: "Satellite" } : k === "avalanche" ? { title: "Avalanche danger", ariaLabel: "Avalanche danger" } : k === "air" ? { title: "Air quality and smoke", ariaLabel: "Air quality and smoke" } : {}), onclick() { set.on[k] = !set.on[k]; const other = { recent: "depth", depth: "recent" }[k]; if (set.on[k] && set.on[other]) { set.on[other] = false; repaint[other](); DRAW[other]() } keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); low() }; repaint[k] = paint;
-  b.dataset.k = k; $("layers").append(b); paint();
-}
+const KINDS = [["Sky", { radar: "Radar", satellite: "Satellite", lightning: "Lightning", fronts: "Fronts" }], ["Snow and rain", { recent: "Recent precip", depth: "Snow depth" }], ["Hazards", { warnings: "Warnings", avalanche: "Avalanche", air: "Air quality" }], ["Reports", { stations: "Stations" }]];
+const listed = () => { const on = KINDS.flatMap(([, own]) => Object.entries(own)).filter(([k]) => set.on[k]).map(([, name]) => name); $("lnames").textContent = on.join(", ") || "None" };
+const layerList = open => { $("llist").hidden = !open; $("lopen").setAttribute("aria-expanded", open) };
+for (const [title, own] of KINDS) $("llist").append(el("div", { role: "group", ariaLabel: title }, el("small", { textContent: title }), el("div", { className: "picks" }, ...Object.entries(own).map(([k, textContent]) => {
+  const paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); listed(); low() }; repaint[k] = paint;
+  const b = el("button", { textContent, onclick() { set.on[k] = !set.on[k]; const other = { recent: "depth", depth: "recent" }[k]; if (set.on[k] && set.on[other]) { set.on[other] = false; repaint[other](); DRAW[other]() } keep(); paint(); DRAW[k]() } }); b.dataset.k = k; return b;
+}))));
+for (const k in repaint) repaint[k]();
+$("lopen").onclick = () => { menu(false); layerList($("llist").hidden) }; map.on("mousedown touchstart", () => layerList(false)); document.addEventListener("mode", () => layerList(false));
+addEventListener("keydown", e => { if (e.key === "Escape" && !$("llist").hidden) { layerList(false); $("lopen").focus() } });
 $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $("info").onclick = () => $("about").showModal(); $("aboutclose").onclick = () => $("about").close();
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
 // On phones the map buttons sit above the lower panel, and as much lower as they need when it is tall
 const lift = () => { for (const id of ["side", "menu"]) document.body.style.setProperty("--" + id, Math.max(8, Math.min($("low").offsetHeight + 30, innerHeight - 114 - $(id).offsetHeight)) + "px") }, lifts = new ResizeObserver(lift); for (const id of ["low", "side", "menu"]) lifts.observe($(id)); addEventListener("resize", lift);
-const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => menu($("menu").hidden); map.on("mousedown touchstart", () => menu(false));
+const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => { layerList(false); menu($("menu").hidden) }; map.on("mousedown touchstart", () => menu(false));
 $("keys").onclick = () => { set.keys = !set.keys; keep(); low() };
 choice("airwhat", [["aqi", "AQI"], ["smoke", "Smoke"]], "air", () => { airLayer(); document.dispatchEvent(new Event("air")) });
-// On phones the rows of layers slide sideways; their end fades as long as there is more
-const rows = ["layers", "aheads"].map($), edges = () => rows.forEach(r => r.classList.toggle("end", r.scrollLeft + r.clientWidth >= r.scrollWidth - 4)); rows.forEach(r => { r.onscroll = edges; r.addEventListener("click", e => e.target.closest("button")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })) }); map.on("resize", edges);
-document.addEventListener("mode", () => { rows.forEach(r => { const on = r.querySelector("[aria-pressed=true]"); if (r === rows[1] && on) r.scrollLeft = on.offsetLeft - r.offsetLeft - 60 }); edges() });
+// On phones the row of forecast maps slides sideways; its end fades as long as there is more
+const rows = [$("aheads")], edges = () => rows.forEach(r => r.classList.toggle("end", r.scrollLeft + r.clientWidth >= r.scrollWidth - 4)); rows.forEach(r => { r.onscroll = edges; r.addEventListener("click", e => e.target.closest("button")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })) }); map.on("resize", edges);
+document.addEventListener("mode", () => { rows.forEach(r => { const on = r.querySelector("[aria-pressed=true]"); if (on) r.scrollLeft = on.offsetLeft - r.offsetLeft - 60 }); edges() });
 // Full screen, on phones: only the map. The app hides the bars of the phone too, browsers do where they can
 const bare = on => {
   document.body.classList.toggle("bare", on); $("bare").setAttribute("aria-pressed", on); $("bare").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); $("bare").title = on ? "Leave full screen" : "Full screen"; menu(false);

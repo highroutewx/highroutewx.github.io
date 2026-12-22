@@ -43,7 +43,7 @@ KEPT = "JSON.parse(HighRouteApp.kept())"
 print(adb("install", "-r", sys.argv[1])); shell("input keyevent 82")
 print(shell("cmd overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole")); time.sleep(6)   # a camera in the screen
 start(); time.sleep(30); look("start")
-check("page is open", page("document.querySelectorAll('#layers button').length") == 9, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
+check("page is open", page("document.querySelectorAll('#layers [data-k]').length") == 10, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
 check("the page stays clear of the bars", page("innerHeight*devicePixelRatio") < int(re.search(r"x(\d+)", shell("wm size")).group(1)) - 40)
 check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
 check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
@@ -95,7 +95,7 @@ page("document.querySelector('#trip .shut').click();document.getElementById('off
 # Without a connection
 shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable"); time.sleep(4)
 shell(f"am force-stop {APP}"); start(); time.sleep(15); look("offline")
-check("opens without a connection", page("document.querySelectorAll('#layers button').length") == 9 and page(f"{KEPT}.online") is False)
+check("opens without a connection", page("document.querySelectorAll('#layers [data-k]').length") == 10 and page(f"{KEPT}.online") is False)
 check("the route opens there too", page(OPEN) is True and until(READY, 40)); time.sleep(4); look("offline-route"); gone = page(WORDS)
 said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
 check("nothing of the route is missing", "could not be" not in page("document.getElementById('trip').textContent"), page("document.getElementById('trip').textContent")[:600])

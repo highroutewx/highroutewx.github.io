@@ -188,6 +188,6 @@ choice("aheads", [["rain", "Precip"], ["wind", "Wind"], ["temp", "Temp"], ["sky"
 document.addEventListener("units", () => { aheadKey(); drawAhead() }); document.addEventListener("air", () => { if (ahead()) { clearAhead(); drawAhead() } });
 let settleAhead; map.on("moveend resize", () => { clearTimeout(settleAhead); settleAhead = setTimeout(() => { if (ahead()) drawAhead() }, 350) });
 setInterval(() => { if (!document.hidden && ahead() && (Date.now() > (hoursAhead[0] ?? 0) || !runs)) startAhead() }, 5 * MINUTE); document.addEventListener("visibilitychange", () => { if (document.hidden) stopAhead(); else if (ahead() && Date.now() > (hoursAhead[0] ?? 0)) startAhead() });
-$("ahfronts").onclick = () => { set.on.fronts = !set.on.fronts; keep(); $("ahfronts").setAttribute("aria-pressed", set.on.fronts); $("layers").querySelector("[data-k=fronts]").setAttribute("aria-pressed", set.on.fronts); DRAW.fronts(); low() };
+$("ahfronts").onclick = () => { set.on.fronts = !set.on.fronts; keep(); $("ahfronts").setAttribute("aria-pressed", set.on.fronts); repaint.fronts(); DRAW.fronts(); low() };
 aheadIcon(); mode(); window.shared = { airLine, amount, svg, when, windRow, bandOf, spotData, outlookLines };   // for the full forecast and the route planner
 })();
