@@ -53,6 +53,7 @@ check("Back closes a window", page("document.getElementById('about').open") is F
 # Full screen: the page gets the whole screen, and Back leaves it
 tall = int(re.search(r"x(\d+)", shell("wm size")).group(1)); page("document.getElementById('bare').click()"); time.sleep(3); look("full")
 check("full screen fills the screen", page("innerHeight*devicePixelRatio") > tall - 10, str(page("innerHeight*devicePixelRatio")) + " of " + str(tall))
+tap("Got it"); time.sleep(2)   # Android's own hint, the first time an app fills the screen
 shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page("innerHeight*devicePixelRatio") < tall - 40 and APP in front())
 
 # A long press on the map opens the forecast of the spot, a tap does not
