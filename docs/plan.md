@@ -79,6 +79,8 @@ The page reads every service directly; there is no server or scheduled job of ou
 | Warning areas | NOAA `watch_warn_adv` map service; ECCC `Current-Alerts` (marked experimental by ECCC) | Each country's own colors. NOAA's sometimes takes over 7 seconds: the page says it is loading |
 | Warning texts | api.weather.gov and api.weather.gc.ca, at the point tapped | If one country fails, the popup says so |
 | Stations | Iowa Environmental Mesonet, per state or province | Airports from zoom 6, road stations from 7, remote (mountain, river) from 8. Public domain, credit appreciated. NOAA's own station map service was tried and left out: it had no Colorado stations |
+| SNOTEL | Snow Stake's hourly `gauges.json`; the last week of a site from the USDA (AWDB) | From zoom 6, US only: British Columbia's snow data cannot be read by a web page |
+| Stream gauges | NOAA's river gauge map service for the list (its other list allows 10 requests in 5 minutes), National Water Prediction Service for the graphs; Water Survey of Canada through GeoMet | From zoom 8, Forecasts and flood stages in the US only, where NOAA has them |
 | Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes: drawn by the page as a glow with bolts |
 
 | Satellite loop | NASA GIBS, GOES West and East GeoColor (`GOES-West_ABI_GeoColor`, `GOES-East_ABI_GeoColor`) | US and Canada; every 10 minutes with gaps, about 50 minutes behind. The satellite nearer to the middle of the view. Infrared (`Band13_Clean_Infrared`) is turned from NASA's colors back into cloud top temperatures and redrawn, clear above -22 °C. Shares the radar's player; the radar's times lead when both are on |

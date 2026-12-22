@@ -155,8 +155,8 @@ const drawRecent = still("recent", "recent", .9, async v => {
   if (what === "hail") {
     const got = await files(W.readHail), cells = got.length > 1 ? got.flatMap(g => g.cells).sort((a, b) => a[0] - b[0]) : got[0].cells;
     if (still_()) ending(got[0].time);
-    const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }), x = c.getContext("2d"); x.globalAlpha = .75;
-    for (const [mm, a, b, w, h] of W.hailBoxes(cells, v)) if (a < c.width && b < c.height && a + w > 0 && b + h > 0) { x.fillStyle = HAILS.findLast(([size]) => mm >= size * 25.4 - .01)?.[1] ?? HAILS[0][1]; x.fillRect(a, b, w, h) }
+    const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }), rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+    c.getContext("2d").putImageData(new ImageData(W.hailPicture(cells, v, HAILS.map(([size, h]) => [size * 25.4, rgb(h)])), ...v.size), 0, 0);
     return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
   }
   const info = await snowInfo();
@@ -313,18 +313,57 @@ function readNetwork(id) {
 }
 async function drawStations() {
   const mine = ++asked;
-  if (!live("stations")) { spots.remove(); spots.clearLayers(); trouble("stations"); return }
-  spots.addTo(map); const b = map.getBounds(), ids = W.networks([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], map.getZoom());
-  if (!ids) { spots.clearLayers(); trouble("stations", "Zoom in to see stations."); return }
+  if (!live("stations")) { reports.stations = []; trouble("stations"); return place() }
+  const b = map.getBounds(), ids = W.networks([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], map.getZoom());
+  if (!ids) { reports.stations = []; trouble("stations", "Zoom in to see stations."); return place() }
   const got = await Promise.allSettled(ids.map(readNetwork)); if (mine !== asked) return;
   const list = got.flatMap(g => g.value ?? []).filter(s => b.contains([s.lat, s.lon])).sort((x, y) => x.rank - y.rank), failed = got.some(g => g.status === "rejected");
-  trouble("stations", failed ? "Some stations could not be loaded." : ""); spots.clearLayers(); const u = W.units(set.metric), taken = [];
-  for (const s of list) {
-    const p = map.latLngToContainerPoint([s.lat, s.lon]); if (taken.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 46)) continue; taken.push(p);
-    const wind = s.wind ? `, wind ${s.from !== null ? W.compass(s.from) + " " : ""}${u.wind(s.wind)} ${u.speed}` : "", name = `${s.name || s.id}: ${u.temp(s.temp)}${wind}`;
-    L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html: `${s.wind && s.from !== null ? pointer(s.from, s.wind) : ""}<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${s.wind ? `<span>${u.wind(s.wind)}</span>` : ""}</div>` }), title: name, alt: name }).on("click", () => station(s)).addTo(spots);
+  trouble("stations", failed ? "Some stations could not be loaded." : ""); reports.stations = list; place();
+}
+// Stations, snow sites and stream gauges share the map: one of each in turn, and none on top of another
+const reports = { stations: [], snotel: [], streams: [] };
+const FACE = {
+  stations(s) {
+    const u = W.units(set.metric), wind = s.wind ? `, wind ${s.from !== null ? W.compass(s.from) + " " : ""}${u.wind(s.wind)} ${u.speed}` : "";
+    return { name: `${s.name || s.id}: ${u.temp(s.temp)}${wind}`, html: `${s.wind && s.from !== null ? pointer(s.from, s.wind) : ""}<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${s.wind ? `<span>${u.wind(s.wind)}</span>` : ""}</div>`, open: () => station(s) };
+  },
+  snotel(s) { const c = gauges.depthColor(s.inches), dark = /^#(236ec8|0f41a0|5f2da0|912daf|c32da0|e13c6e)$/.test(c); return { name: `${s.name}: ${deepOf(s.inches)} of snow`, html: `<div class="deep${dark ? " dark" : ""}" style="--c:${c}">${deepOf(s.inches, true)}<span>${set.cm ? "cm" : "in"}</span></div>`, open: () => snowSite(s) } },
+  streams(s) { const what = s.level !== null ? "level" : "flow", [v, unit] = wet(s[what], what), f = gauges.FLOOD.find(([k]) => k === s.flood); return { name: `${s.name}: ${v} ${unit}${f ? ", " + f[1].toLowerCase() : ""}`, html: `<div class="flow" style="--c:${f?.[2] ?? "#8fd0ff"}">${v}<span>${unit}</span></div>`, open: () => stream(s) } },
+};
+const deepOf = (inches, bare) => Math.round(inches * (set.cm ? 2.54 : 1)) + (bare ? "" : set.cm ? " cm" : " in");
+// A river's height or flow in the reader's units: [number, unit]
+function wet(v, what) {
+  const n = what === "level" ? v * (set.meters ? .3048 : 1) : v * (set.meters ? .0283168 : 1), big = Math.abs(n);
+  return [what === "flow" && big >= 1e4 ? +(n / 1000).toPrecision(3) + "k" : big >= 100 ? String(Math.round(n)) : big >= 10 ? n.toFixed(1) : what === "level" ? n.toFixed(set.meters ? 2 : 1) : String(+n.toPrecision(2)), what === "level" ? set.meters ? "m" : "ft" : set.meters ? "m³/s" : "cfs"];
+}
+function place() {
+  spots.clearLayers(); const taken = [], b = map.getBounds(), rows = Object.keys(reports).filter(live).map(k => [k, reports[k].filter(s => b.contains([s.lat, s.lon]))]); if (rows.length) spots.addTo(map); else spots.remove();
+  for (let i = 0; rows.some(([, l]) => i < l.length); i++) for (const [k, l] of rows) {
+    const s = l[i]; if (!s) continue; const p = map.latLngToContainerPoint([s.lat, s.lon]); if (taken.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 46)) continue; taken.push(p);
+    const { name, html, open } = FACE[k](s); L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html }), title: name, alt: name }).on("click", open).addTo(spots);
   }
 }
+const askedFor = { snotel: 0, streams: 0 };
+async function drawSnow() {
+  const mine = ++askedFor.snotel; if (!live("snotel")) { reports.snotel = []; trouble("snotel"); return place() }
+  if (map.getZoom() < 6) { reports.snotel = []; trouble("snotel", "Zoom in to see snow sites."); return place() }
+  let got; try { got = await hold("snowsites", async () => gauges.readSnow(await fetched(gauges.SNOW[0]).catch(() => fetched(gauges.SNOW[1])))) } catch { if (mine === askedFor.snotel) trouble("snotel", "Snow sites could not be loaded."); return }
+  if (mine !== askedFor.snotel) return; trouble("snotel"); reports.snotel = [...got].sort((x, y) => y.ft - x.ft); place();
+}
+const rivers = new Map();   // each square is used for 10 minutes
+function readSquare(id) {
+  const had = rivers.get(id); if (had && Date.now() - had.at < 10 * MINUTE) return had.list;
+  const list = new Promise((done, fail) => { queue.push(() => fetched(gauges.squareUrl(id)).then(a => done(gauges.readStreams(a))).catch(e => { rivers.delete(id); fail(e) })); turn() });
+  rivers.set(id, { at: Date.now(), list }); return list;
+}
+async function drawStreams() {
+  const mine = ++askedFor.streams; if (!live("streams")) { reports.streams = []; trouble("streams"); return place() }
+  if (map.getZoom() < 8) { reports.streams = []; trouble("streams", "Zoom in to see stream gauges."); return place() }
+  const b = map.getBounds(), got = await Promise.allSettled(gauges.squares([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]).map(readSquare)); if (mine !== askedFor.streams) return;
+  const level = s => gauges.FLOOD.findIndex(([k]) => k === s.flood); reports.streams = got.flatMap(g => g.value ?? []).sort((x, y) => level(y) - level(x) || (y.flow ?? 0) - (x.flow ?? 0));   // floods first, then the largest
+  trouble("streams", got.some(g => g.status === "rejected") ? "Some stream gauges could not be loaded." : ""); place();
+}
+const drawReports = () => { drawStations(); drawSnow(); drawStreams() };
 const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
   tap++;
@@ -332,6 +371,48 @@ function station(s) {
   if (s.wind !== null) add("Wind", s.wind ? `${s.from !== null ? W.compass(s.from) + " " : ""}${u.wind(s.wind)} ${u.speed}${s.gust ? `, gusts ${u.wind(s.gust)}` : ""}` : "Calm");
   if (s.dew !== null) add("Dew point", u.temp(s.dew)); if (s.sees !== null) add("Visibility", u.sees(s.sees)); if (s.pressure !== null) add("Pressure", `${s.pressure.toFixed(0)} mb`); if (s.high !== null && s.low !== null) add("Today", `${u.temp(s.low)} to ${u.temp(s.high)}`);
   popup([s.lat, s.lon], el("div", { className: "pop" }, title, el("div", { className: "big", textContent: u.temp(s.temp) + u.degree.slice(1) }), el("div", { textContent: s.sky }), el("dl", {}, ...rows), el("p", { className: "soft", textContent: `${s.kind} ${s.id}, reported at ${clock(s.time)}` })));
+}
+
+// ---- The plot of a snow site or a stream gauge: what was measured, what is forecast (dashed) and the flood stages near them
+function plotted({ was, next = [], stages = [], least, floor = -Infinity, say }) {
+  const { svg } = window.shared, W_ = 300, H = 150, left = 34, right = 6, top = 8, foot = 18, all = [...was, ...next], vals = all.map(p => p[1]), high = Math.max(...vals), above = stages.find(s => s.at > high);
+  const shown = stages.filter(s => s.at <= high || s === above); let lo = Math.min(...vals), hi = Math.max(high, ...shown.map(s => s.at)); const pad = Math.max((hi - lo) * .08, (least - (hi - lo)) / 2, 0); lo = Math.max(floor, lo - pad); hi += pad; if (hi - lo < least) hi = lo + least;
+  const t0 = all[0][0], t1 = Math.max(all.at(-1)[0], t0 + 36e5), x = t => left + (t - t0) / (t1 - t0) * (W_ - left - right), y = v => H - foot - (v - lo) / (hi - lo) * (H - foot - top), box = svg("svg", { viewBox: `0 0 ${W_} ${H}`, role: "img" }), text = (x, y, s, at = {}) => { const e = svg("text", { x, y, ...at }); e.textContent = s; return e };
+  const rough = (hi - lo) / 4, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].map(k => k * ten).find(k => k >= rough * .999);
+  for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi; k++) { const v = k * step; box.append(svg("line", { x1: left, x2: W_ - right, y1: y(v), y2: y(v), class: "grid" }), text(left - 4, y(v) + 3, +v.toFixed(3), { "text-anchor": "end" })) }
+  const days = (t1 - t0) / 864e5, every = days > 9 ? 2 : 1, d = new Date(t0); d.setHours(24, 0, 0, 0);
+  for (let i = 0; +d < t1; d.setDate(d.getDate() + 1), i++) { box.append(svg("line", { x1: x(+d), x2: x(+d), y1: top, y2: H - foot, class: "grid" })); if (i % every === 0 && x(+d) < W_ - 26) box.append(text(x(+d) + 2, H - 5, d.toLocaleDateString([], { weekday: "short" }))) }
+  for (const s of shown) box.append(svg("line", { x1: left, x2: W_ - right, y1: y(s.at), y2: y(s.at), stroke: s.color, "stroke-width": 1.4 }), text(left + 3, y(s.at) - 3, s.name));
+  const path = (line, gap) => line.map(([t, v], i) => `${i && t - line[i - 1][0] <= gap ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join("");
+  if (next.length) box.append(svg("path", { d: path(was.length ? [was.at(-1), ...next] : next, 864e5), class: "level ahead" }), svg("line", { x1: x(Date.now()), x2: x(Date.now()), y1: top, y2: H - foot, class: "mark", "stroke-dasharray": "2 3" }));
+  box.append(svg("path", { d: path(was, 12 * 36e5), class: "level" }));
+  const dot = svg("circle", { r: 3.5, class: "way", visibility: "hidden" }), idle = `${next.length ? "Dashed: forecast. " : ""}Touch the graph for a value.`, line = el("p", { className: "soft", textContent: idle }); box.append(dot);
+  const at = e => { const r = box.getBoundingClientRect(), t = t0 + ((e.clientX - r.left) / r.width * W_ - left) / (W_ - left - right) * (t1 - t0), p = all.reduce((a, b) => Math.abs(b[0] - t) < Math.abs(a[0] - t) ? b : a); dot.setAttribute("cx", x(p[0])); dot.setAttribute("cy", y(p[1])); dot.setAttribute("visibility", "visible"); line.textContent = `${new Date(p[0]).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}: ${say(p[1])}${next.includes(p) ? " forecast" : ""}` };
+  box.addEventListener("pointermove", at); box.addEventListener("pointerdown", at); box.addEventListener("pointerleave", e => { if (e.pointerType === "mouse") { dot.setAttribute("visibility", "hidden"); line.textContent = idle } });
+  return el("div", { className: "plot" }, box, line);
+}
+const facts = rows => el("dl", {}, ...rows.filter(Boolean).flatMap(([a, b]) => [el("dt", { textContent: a }), el("dd", { textContent: b })]));
+const signed = (v, say) => { const t = say(Math.abs(v)); return (parseFloat(t) ? v > 0 ? "+" : "−" : "") + t };
+// The popup opens at once with the latest reading; the plot follows
+function opened(s, big, under, load) {
+  tap++; const wait = el("div", { className: "plot wait" }, el("p", { className: "soft", textContent: "Loading graph…" })), shown = popup([s.lat, s.lon], el("div", { className: "pop" }, el("h2", { textContent: s.name }), el("div", { className: "big", textContent: big }), ...under, wait), .7);
+  load().catch(() => [el("p", { className: "soft", textContent: "The graph could not be loaded." })]).then(parts => { wait.replaceWith(...parts); if (map.hasLayer(shown)) shown.update() });
+}
+function snowSite(s) {
+  const k = set.cm ? 2.54 : 1, unit = set.cm ? " cm" : " in", u = W.units(set.metric), high = W.units(set.meters);
+  opened(s, deepOf(s.inches), [], () => hold(`snow ${s.name} ${s.lat}`, async () => { const at = gauges.readSite(await fetched(gauges.siteUrl(s.name)), s); if (!at) throw Error("no site"); return gauges.readWeek(await fetched(gauges.weekUrl(at.id)), at.zone) }).then(w => {
+    const say = v => Math.round(v) + unit, day = gauges.change(w.depth, 24), week = gauges.change(w.depth, 162);
+    return [w.depth.length > 1 ? plotted({ was: w.depth.map(([t, v]) => [t, v * k]), least: 8 * k, floor: 0, say }) : el("p", { className: "soft", textContent: "No depths in the last week." }), facts([day !== null && ["Last 24 hours", signed(Math.round(day * k), v => v + unit)], week !== null && ["Last 7 days", signed(Math.round(week * k), v => v + unit)], w.water !== null && ["Water in the snow", set.cm ? Math.round(w.water * 25.4) + " mm" : w.water.toFixed(1) + " in"], w.temp !== null && ["Temperature", u.temp(w.temp)], ["Elevation", high.height(s.ft)]]), el("p", { className: "soft", textContent: `Snow depth, reported at ${clock(s.time)}` })];
+  }));
+}
+function stream(s) {
+  const what = s.level !== null ? "level" : "flow", say = kind => v => wet(v, kind).join(" "), f = gauges.FLOOD.find(([k]) => k === s.flood);
+  opened(s, say(what)(s[what]), f ? [el("div", { textContent: f[1] })] : [], () => hold(`stream ${s.id}`, async () => gauges.readFlow(await Promise.all(gauges.flowUrls(s).map((q, i) => i ? fetched(q).catch(() => null) : fetched(q))), s.stages)).then(r => {
+    const k = r.what === "level" ? set.meters ? .3048 : 1 : set.meters ? .0283168 : 1, of = l => l.map(([t, v]) => [t, v * k]), tell = say(r.what), day = gauges.change(r.was, 24), peak = r.next.length ? r.next.reduce((a, b) => b[1] > a[1] ? b : a) : null, size = Math.max(0, ...r.was.map(p => p[1])), later = peak && r.stages.findLast(q => peak[1] >= q.at);
+    return [r.was.length + r.next.length > 1 ? plotted({ was: of(r.was), next: of(r.next), stages: r.stages.map(q => ({ ...q, at: q.at * k })), least: r.what === "level" ? .5 * k : Math.max(size * .1, 1) * k, floor: r.what === "flow" ? 0 : -Infinity, say: v => tell(v / k) }) : el("p", { className: "soft", textContent: "No readings in the last 5 days." }),
+      facts([what === "level" && s.flow !== null && ["Flow", say("flow")(s.flow)], day !== null && ["Last 24 hours", signed(day, tell)], peak && ["Forecast high", `${tell(peak[1])}, ${new Date(peak[0]).toLocaleString([], { weekday: "short", hour: "numeric" })}${later ? ` (${later.name.toLowerCase()})` : ""}`], ...r.stages.map(q => [q.name, tell(q.at)])]),
+      el("p", { className: "soft" }, `${r.what === "level" ? "Height at the gauge, not the depth of the water" : "Flow"}. Reported at ${clock(s.time)}. `, el("a", { href: gauges.flowPage(s), target: "_blank", rel: "noopener", textContent: s.land === "US" ? "NOAA's page" : "Canada's page" }))];
+  }));
 }
 
 // ---- Warnings at a point
@@ -385,7 +466,7 @@ function choice(id, options, key, then) {
   $(id).replaceChildren(...options.map(([value, textContent]) => el("button", { textContent, onclick() { if (set[key] === value) return; set[key] = value; paint(); keep(); then() } }))); paint();
 }
 const newRadar = () => { radarKey(); times = []; area = null; radarTimes() };
-const newUnits = () => { radarKey(); skyKey(); recentKey(); depthKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) };
+const newUnits = () => { radarKey(); skyKey(); recentKey(); depthKey(); drawReports(); map.closePopup(); document.dispatchEvent(new Event("units")) };
 choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", newUnits); choice("highs", [[false, "Feet"], [true, "Meters"]], "meters", newUnits); choice("falls", [[false, "Inches"], [true, "cm, mm"]], "cm", newUnits);
 choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
@@ -401,12 +482,12 @@ function loop() {
   if (!live("satellite")) { clearSky(true); trouble("satellite") }
   times = []; area = null; radarTimes();
 }
-const DRAW = { recent, depth, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
+const DRAW = { recent, depth, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, snotel: drawSnow, streams: drawStreams, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
 const repaint = {};   // recent precipitation and snow depth both cover the map: one at a time
-const KINDS = [["Sky", { radar: "Radar", satellite: "Satellite", lightning: "Lightning", fronts: "Fronts" }], ["Snow and rain", { recent: "Recent precip", depth: "Snow depth" }], ["Hazards", { warnings: "Warnings", avalanche: "Avalanche", air: "Air quality" }], ["Reports", { stations: "Stations" }]];
+const KINDS = [["Sky", { radar: "Radar", satellite: "Satellite", lightning: "Lightning", fronts: "Fronts" }], ["Snow and rain", { recent: "Recent precip", depth: "Snow depth" }], ["Hazards", { warnings: "Warnings", avalanche: "Avalanche", air: "Air quality" }], ["Reports", { stations: "Stations", snotel: "SNOTEL", streams: "Stream gauges" }]];
 const listed = () => { const on = KINDS.flatMap(([, own]) => Object.entries(own)).filter(([k]) => set.on[k]).map(([, name]) => name); $("lnames").textContent = on.join(", ") || "None" };
 const layerList = open => { $("llist").hidden = !open; $("lopen").setAttribute("aria-expanded", open) };
-for (const [title, own] of KINDS) $("llist").append(el("div", { role: "group", ariaLabel: title }, el("small", { textContent: title }), el("div", { className: "picks" }, ...Object.entries(own).map(([k, textContent]) => {
+for (const [title, own] of KINDS) $("llist").append(el("div", { role: "group", ariaLabel: title }, el("small", { textContent: title }), el("div", { className: own.recent ? "switch" : "picks" }, ...Object.entries(own).map(([k, textContent]) => {
   const paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); listed(); low() }; repaint[k] = paint;
   const b = el("button", { textContent, onclick() { set.on[k] = !set.on[k]; const other = { recent: "depth", depth: "recent" }[k]; if (set.on[k] && set.on[other]) { set.on[other] = false; repaint[other](); DRAW[other]() } keep(); paint(); DRAW[k]() } }); b.dataset.k = k; return b;
 }))));
@@ -434,11 +515,11 @@ $("where").onclick = () => { trouble("place", "Finding your location…"); map.l
 map.on("locationfound", e => { trouble("place"); me?.remove(); me = L.circleMarker(e.latlng, { radius: 7, color: "#fff", weight: 2, fillColor: "#3fdc97", fillOpacity: 1, interactive: false }).addTo(map) });
 map.on("locationerror", () => { trouble("place", "Your location is not available."); setTimeout(() => trouble("place"), 6000) });
 
-let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawStations(); drawLightning(); drawFronts(); if (live("recent")) drawRecent(); if (live("depth")) drawDepth(); if (live("air")) drawAir() }, 350) };
+let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawReports(); drawLightning(); drawFronts(); if (live("recent")) drawRecent(); if (live("depth")) drawDepth(); if (live("air")) drawAir() }, 350) };
 map.on("moveend resize", moved);
-choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey(); clearSky(true); times = live("radar") ? times : []; area = null; radarTimes() }); skyKey(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent(); depth();
+choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey(); clearSky(true); times = live("radar") ? times : []; area = null; radarTimes() }); skyKey(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawReports(); drawLightning(); frontKey(); drawFronts(); recent(); depth();
 // New data, only while someone is looking
-let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent(); if (live("depth")) drawDepth(); if (live("air")) drawAir() };
+let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawReports(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent(); if (live("depth")) drawDepth(); if (live("air")) drawAir() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
 document.addEventListener("connection", () => { if (offline.off()) return; fresh(); setTimeout(() => { if (troubles.size) fresh() }, 8000) });   // the first tries may come too early
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > 2 * MINUTE) fresh(); if (document.hidden) stop() });
