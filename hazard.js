@@ -91,6 +91,8 @@ globalThis.hazard = (() => {
     storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
+    crossing: ["Stream crossing", "#35d6d0", "M8 .8v3.4M8 11.8v3.4M1.5 6.6q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0M1.5 10.2q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
+    perhaps: ["Large stream off trail, flow not confirmed", "#a9b8b1", "M8 .8v3.4M8 11.8v3.4M1.5 6.6q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0M1.5 10.2q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0", "line"],   // the stream crossing sign in gray
     heat: ["Excessive heat", "#ff9d3b", "M5 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3.05 3.05l1.1 1.1M11.85 11.85l1.1 1.1M3.05 12.95l1.1-1.1M11.85 4.15l1.1-1.1", "line"],
     cold: ["Excessive cold", "#a996ff", "M6.4 9.4V3.2a1.6 1.6 0 0 1 3.2 0v6.2a3 3 0 1 1-3.2 0zM8 8.5v3.4", "line"],
     air: ["Unhealthy air", "#d99a62", "M4.6 8.6a2.7 2.7 0 0 1 .2-5.3 3.5 3.5 0 0 1 6.6.8 2.3 2.3 0 0 1 0 4.5zM2.5 11.6h8.5M5.5 14.4H14", "line"],

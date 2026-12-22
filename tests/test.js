@@ -220,6 +220,24 @@ later.push(async () => {
   same(run({ water: 9 }).filter(r => r[0] === "flood"), [["flood", 1, 40, 49]]); same(run({ water: 9, snow: 6.3, kind: 2 }).filter(r => r[0] === "flood"), []); same(run({ gust: 40, water: 2, snow: 1.4, kind: 2 }).filter(r => r[0] === "blizzard"), [["blizzard", 2, 0, 19], ["blizzard", 2, 90, 100]]);
 }
 
+// ---- Stream crossings: a bridge, a ford, a road, off the trail; the streams of the model; what counts as high or large
+(0, eval)(fs.readFileSync(path.join(__dirname, "../water.js"), "utf8"));
+{
+  const w = water, brook = (x, name = "", river = false) => Object.assign([x, -500, x, 500], { name, river }), line = [[0, 0, 0], [1000, 0, 1000]], path_ = (points, more) => ({ kind: "path", level: 0, points, ...more }), on = path_([0, 0, 1000, 0]);
+  const got = (ways, streams = [brook(500, "Bear Creek")]) => w.crossings(line, ways, streams, 1).map(c => [c.d, c.name, c.ford, c.off]);
+  same(got([on]), [[500, "Bear Creek", false, false]]); same(got([on, path_([490, 0, 510, 0], { level: 1 })]), []); same(got([path_([0, 0, 1000, 0], { ford: true })]), [[500, "Bear Creek", true, false]]);
+  same(got([path_([0, 0, 1000, 0], { kind: "tertiary" })]), []); same(got([]), [[500, "Bear Creek", false, true]]); same(got([path_([0, 30, 1000, 30])]), [[500, "Bear Creek", false, false]]); same(got([path_([530, -400, 530, 400])]), [[500, "Bear Creek", false, true]]);   // a recorded track beside the trail; a trail along the stream
+  same(got([on], [brook(500, "Bear Creek"), brook(530, "Bear Creek"), brook(700)]).map(c => c[0]), [500, 700]);
+  const unit = (lat, lon) => [lon, lat], c = w.crossings(line, [], [brook(500, "Bear Creek")], 1)[0], reach = (id, name, x, more) => ({ id, name, paths: [[[x, -500], [x, 500]]], ...more }), T = Date.UTC(2026, 5, 10, 12), H = 36e5, june = Array(12).fill(5).with(5, 80);
+  same(w.known(c, [reach("1", "Bear Creek", 600), reach("2", "Elk Creek", 500), reach("3", "", 520)], [reach("1", "Bear Creek", 600, { usual: june })], [reach("1", "Bear Creek", 600, { flow: 7, time: T })], unit, 1).high.map(r => r.id), ["1"]);
+  const plan = { arrive: [T], leave: [T] }, run = more => w.periods([{ i: 0, name: "Bear Creek", ford: false, off: true, river: false, high: [], usual: null, now: null, ...more }], plan).map(r => [r.kind, r.level]), high = [{ from: T + 2 * H, to: T + 9 * H, flow: 90, high: 60, name: "" }];
+  same([run({ high }), run({ high, off: false }), run({ high: [{ ...high[0], from: T + 4 * H }] })], [[["crossing", 1]], [["crossing", 1]], []]);
+  same([run({ usual: june }), run({ usual: june, off: false }), run({ usual: Array(12).fill(5) }), run({ river: true }), run({ river: true, usual: Array(12).fill(5) })], [[["perhaps", 0]], [], [], [["perhaps", 0]], []]);
+  same([run({ now: { flow: 60, time: T - 5 * H } }), run({ now: { flow: 60, time: T - 30 * H } }), run({ usual: june, now: { flow: 9, time: T } }), run({ off: false, now: { flow: 60, time: T } })], [[["crossing", 1]], [], [["perhaps", 0]], []]);
+  const g = (name, lat, flow) => ({ name, lat, lon: 0, flow, time: T }); same([w.gauged(c, { lat: 0, lon: 0 }, [g("Bear Creek, Near Town", .03, 40), g("Bear Creekside, X", .01, 9), g("Bear Creek, Far", .2, 5)]).flow, w.gauged(c, { lat: 0, lon: 0 }, [g("Bear Creek, Far", .2, 5)])], [40, null]);
+  same(w.read(2, { features: [{ attributes: { feature_id: 5, name: "Unnamed Stream", reference_time: "2026-12-22 00:00:00 UTC", high_water_arrival_time: "2026-12-22 15:00:00", below_bank_return_time: null, max_flow: 12, high_water_threshold: 9 }, geometry: { paths: [] } }] }).map(r => [r.name, r.to - r.from]), [["", 225 * H]]); assert.throws(() => w.read(0, { error: {} }));
+}
+
 // ---- Air quality: the EPA's steps, the NowCast, the forecast's hours, areas and colors
 {
   const A = air, r = v => Math.round(v); same([0, 9, 35.4, 45.4, 55.4, 125.4, 900].map(v => r(A.index(A.PM, v))), [0, 50, 100, 125, 150, 200, 500]); same([r(A.both(5, 70)), r(A.both(NaN, 54)), A.index(A.PM, NaN)], [100, 50, NaN]);
@@ -267,6 +285,7 @@ later.push(async () => {
   const sea = { id: "X", land: "US", level: 809.75, stages: [812, 815, null, 700] }; same(G.fromZero(sea, 800.25), { ...sea, zero: 800.25, level: 9.5, stages: [11.75, 14.75, null, null] }); for (const z of [undefined, 830, 500]) same(G.fromZero(sea, z), sea); same(G.fromZero({ ...sea, level: null }, 800).zero, undefined); same(G.fromZero({ level: 1247, stages: [] }, 1240).level, 7);
   same(G.lower({ what: "level", was: [[1, 810]], next: [[2, 812]], stages: [{ name: "a", at: 815 }, { name: "b", at: 0 }] }, 800), { what: "level", was: [[1, 10]], next: [[2, 12]], stages: [{ name: "a", at: 15 }] });
   { const real = JSON.parse(fs.readFileSync(path.join(__dirname, "../rivers.json"), "utf8")), all = G.readSizes(real); assert(all.size > 5000); same([real.US.length, real.CA.length], [5, 5]); assert(Object.keys(real.zero).length > 1000 && Object.values(real.zero).every(z => z > 15 && z < 14000)); for (const i of ["AAAA9", "05BB001"]) assert(G.fromZoom(all, i) >= 0); for (const z of [3, 6]) assert(G.asked([-180, 0, 0, 90], z, all).every(q => G.squareUrl(q).length < 4000)) }
+  { const lake = { level: 1594, flow: null, stages: [1617, null, 1644, 1660] }; same([G.above(lake), G.high(lake), G.shown(lake), G.shown({ ...lake, flow: 50 }), G.high({ ...lake, stages: null }), G.above({ level: 8, zero: 1400 }), G.shown({ level: 8, flow: 50 }), G.shown({ level: null, flow: 5 })], [true, 1617, "level", "flow", null, false, "level", "flow"]) }   // a lake's height above the sea
   // Offline use: the app keeps every file the page loads, takes only addresses it knows (Keep.java), and stays within OpenFreeMap's limit
   const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8"); (0, eval)(read("offline.js")); const page = read("index.html");
   for (const [, f] of page.matchAll(/<(?:script src|link rel="(?:icon|stylesheet)" href)="([^"]+)"/g)) assert(offline.SHELL.includes(f), f); for (const f of offline.SHELL) assert(fs.existsSync(path.join(__dirname, "..", f)), f);

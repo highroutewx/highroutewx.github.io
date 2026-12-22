@@ -2,7 +2,7 @@
 // the base map. Much of it is the same as in Snow Stake. The window for it is in kept.js. Works in the page and in Node
 globalThis.offline = (() => {
   const HOME = "https://highroutewx.github.io/", CDN = "https://cdn.jsdelivr.net/npm/";
-  const SHELL = ["index.html", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "unpack.js", "fronts.js", "hazard.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
+  const SHELL = ["index.html", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "unpack.js", "fronts.js", "hazard.js", "water.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
   const FONT = CDN + "@fontsource-variable/sora@5.2.8/files/sora-latin-wght-normal.woff2";
 
   // ---- The app, and whether it has a connection. Asked again at most every 2 seconds

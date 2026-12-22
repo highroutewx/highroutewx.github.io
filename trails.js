@@ -25,7 +25,7 @@ globalThis.trails = (() => {
         if (f.type !== 2) continue; const tag = {}; for (let i = 0; i < f.tags.length; i += 2) tag[names[f.tags[i]]] = values[f.tags[i + 1]];
         if (named && !/^(path|track)$/.test(tag.class)) continue; let slow = streams ? tag.brunnel === "tunnel" ? 0 : 1 : SLOW[tag.class] ?? (all && tag.class === "motorway" ? 9 : 0); if (!slow || tag.foot === "no" && !all) continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
         const level = tag.brunnel === "bridge" ? 1 : tag.brunnel === "tunnel" ? -1 : 0, m = SIDE / extent * times; let x = 0, y = 0, line = null;
-        const close = () => { if (streams) { if (line?.length > 2) out.push(line) } else if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push(named ? { name: tag["name:en"] ?? tag.name ?? "", points } : { kind: tag.subclass || tag.class, slow, level, points }) };
+        const close = () => { if (streams) { if (line?.length > 2) out.push(Object.assign(line, { name: tag["name:en"] ?? tag.name ?? "", river: tag.class === "river" })) } else if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push(named ? { name: tag["name:en"] ?? tag.name ?? "", points } : { kind: tag.subclass || tag.class, slow, level, points, ...(tag.brunnel === "ford" && { ford: true }) }) };
         for (let i = 0; i < f.shape.length;) { const op = f.shape[i] & 7, count = f.shape[i++] >>> 3; for (let c = 0; c < count && op < 3; c++) { const a = f.shape[i++], d = f.shape[i++]; x += (a >>> 1) ^ -(a & 1); y += (d >>> 1) ^ -(d & 1); if (op === 1) { close(); line = [] } line.push(Math.round(tx * SIDE * times + x * m), Math.round(ty * SIDE * times + y * m)) } } close();
       }
     });
