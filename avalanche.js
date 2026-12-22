@@ -50,6 +50,6 @@ async function whereIs(lat, lon) {
   return `${Math.max(1, Math.round(far))} ${set.metric ? "km" : "mi"} ${H.ASPECTS[Math.round(way / 45) % 8].replace(/north|south|east|west/g, w => w[0].toUpperCase())} of ${best.name}`;
 }
 const coordinates = (lat, lon) => `${Math.abs(lat).toFixed(3)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(3)}° ${lon < 0 ? "W" : "E"}`, spotName = (lat, lon) => whereIs(lat, lon).catch(() => null).then(n => n ?? coordinates(lat, lon));
-Object.assign(shared, { zones, bulletin, avalanche: block, chip, spotName, drawAvalanche: draw }); draw();
+Object.assign(shared, { zones, bulletin, avalanche: block, avalancheHere: (lat, lon) => canadian(lat, lon) || !!(list && H.zoneAt(list, lat, lon)), chip, spotName, drawAvalanche: draw }); draw();
 $("ahavy").onclick = () => $("layers").querySelector("[data-k=avalanche]").click();
 })();

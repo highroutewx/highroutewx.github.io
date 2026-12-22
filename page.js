@@ -252,10 +252,14 @@ const BAR = ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"], day = t => 
 let tap = 0;
 // Whether a tap is on a color of the pictures: then its popup opens at once. Anywhere else it opens only if there turns out to be something to say
 function onColor({ x, y }) {
-  const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+  const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
   for (const i of map.getPane("warnings").querySelectorAll("img")) { const b = i.getBoundingClientRect(), m = $("map").getBoundingClientRect(); try { c.drawImage(i, -(x + m.left - b.left) * i.naturalWidth / b.width, -(y + m.top - b.top) * i.naturalHeight / b.height) } catch { } }
   return c.getImageData(0, 0, 1, 1).data[3] > 0;
 }
+// The hand turns into a pointer where a click has something to open: on a warning's color or in an avalanche area
+let hoverAt = null, hoverWait = 0; const pointing = on => $("map").classList.toggle("over", on);
+map.on("mousemove", e => { hoverAt = e; hoverWait ||= setTimeout(() => { hoverWait = 0; if (!hoverAt) return; const { lat, lng } = hoverAt.latlng.wrap(); pointing(set.mode === "now" && (live("avalanche") && !!shared.avalancheHere?.(lat, lng) || live("warnings") && onColor(hoverAt.containerPoint))) }, 60) });
+map.on("mouseout", () => { hoverAt = null; pointing(false) });
 map.on("click", async e => {
   const mine = ++tap; if (set.mode !== "now") return;
   const { lat, lng } = e.latlng.wrap(), avy = live("avalanche") ? shared.avalanche(lat, lng, () => p?.update()) : null; let p = null; if (!live("warnings")) { if (avy) p = popup(e.latlng, el("div", { className: "pop" }, avy), .6); return }
