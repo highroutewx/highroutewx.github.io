@@ -20,5 +20,6 @@
     </activity>
     <service android:name=".KeepJob" android:permission="android.permission.BIND_JOB_SERVICE"/>
     <service android:name=".KeepService" android:exported="false" android:foregroundServiceType="dataSync"/>
+    <provider android:name=".Share" android:authorities="io.github.highroutewx.highroute.share" android:exported="false" android:grantUriPermissions="true"/>
   </application>
 </manifest>

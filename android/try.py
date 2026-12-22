@@ -94,6 +94,13 @@ time.sleep(4); look("saved"); print(page("document.querySelector('#trip .keeping
 check("a job is planned", APP in shell("dumpsys jobscheduler") and "KeepJob" in shell("dumpsys jobscheduler"))
 page("document.querySelector('#trip .shut').click();document.getElementById('offopen').click()"); time.sleep(2); look("window")
 
+# Export: the route's file goes to Android's share menu
+PRESS = "(()=>{const b=[...document.querySelectorAll('#book button')].find(b=>b.textContent==='%s');b?.click();return !!b})()"
+page("document.getElementById('rlist').click()"); page(PRESS % "Export", True); time.sleep(1); look("export"); page(PRESS % "With times", True); time.sleep(8); look("share")
+check("the share menu opens", APP not in front(), front()); sent = shell(f"run-as {APP} cat cache/share/Berthoud.gpx")
+check("the file has the route and its times", sent.count("<trkpt") > 20 and sent.count("<time>") > 20 and "Arrive" in sent and sent.strip().endswith("</gpx>"), sent[:300])
+shell("input keyevent 4"); time.sleep(3); check("Back returns to the app", APP in front(), front()); page("document.getElementById('book').close()")
+
 # Without a connection
 shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable"); time.sleep(4)
 shell(f"am force-stop {APP}"); start(); time.sleep(15); look("offline")

@@ -2,6 +2,7 @@ package io.github.highroutewx.highroute;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -213,6 +214,15 @@ public class Main extends Activity {
         @JavascriptInterface public int right() { return right; }
         /** Downloads now, whatever the connection */
         @JavascriptInterface public void keepNow() { runOnUiThread(Main.this::askNotes); keep.begin(true); }
+        /** Opens the share menu with an exported route */
+        @JavascriptInterface public boolean share(String name, String text) {
+            Uri at;
+            try { at = Share.put(Main.this, name, text); } catch (IOException e) { return false; }
+            Intent send = new Intent(Intent.ACTION_SEND).setType(Share.TYPE).putExtra(Intent.EXTRA_STREAM, at).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setClipData(ClipData.newRawUri(null, at));
+            runOnUiThread(() -> { try { startActivity(Intent.createChooser(send, null)); } catch (RuntimeException none) { say("No app can take the file."); } });
+            return true;
+        }
         /** Ends a download, and leaves what was there before. Versions that have this go on with the screen off */
         @JavascriptInterface public void stopMap(String start) { keep.unask(start); }
     }

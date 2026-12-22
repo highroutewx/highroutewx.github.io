@@ -48,8 +48,25 @@ globalThis.trip = (() => {
   /** When the traveler went on from a place: later than reached() after a rest of 5 minutes or more within 30 m */
   function left(c, x) { const t = reached(c, x), on = c.reduce((m, [d, at]) => at > m && Math.abs(d - x) <= 30 ? at : m, t); return on - t >= 5 * 60e3 ? on : t }
   const join = (a, la, b, lb) => { const all = la + lb, end = a.at(-1)[1]; return [...a.map(([x, t]) => [x * la / all, t]), ...b.slice(1).map(([x, t]) => [(la + x * lb) / all, end + t])] };
-  /** The next time from now on with the same time of day */
-  function again(t, now = Date.now()) { const o = new Date(t), d = new Date(now); d.setHours(o.getHours(), o.getMinutes(), 0, 0); if (d < now) { d.setDate(d.getDate() + 1); d.setHours(o.getHours(), o.getMinutes(), 0, 0) } return +d }
+  /** The next time from now on with the same time of day. A time still to come, as in an exported plan, stays */
+  function again(t, now = Date.now()) { if (t >= now) return t; const o = new Date(t), d = new Date(now); d.setHours(o.getHours(), o.getMinutes(), 0, 0); if (d < now) { d.setDate(d.getDate() + 1); d.setHours(o.getHours(), o.getMinutes(), 0, 0) } return +d }
+  /** A route as a GPX file: its line with heights, and its stops as waypoints. points: the route's, in the same places as list, from samples(). plan: from schedule(), or null for no times.
+   *  marks: for each stop { name, desc }. A stop where the traveler stays is in the line twice, with the arrival and the departure */
+  function gpx(name, points, list, plan, marks, desc) {
+    const esc = s => String(s ?? "").replace(/[^\t\n\r\x20-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]), tag = (k, v) => v ? `<${k}>${esc(v)}</${k}>` : "", iso = t => new Date(Math.round(t / 1000) * 1000).toISOString().replace(".000", "");
+    const spot = (k, [lat, lon], h, t, more = "") => `<${k} lat="${lat.toFixed(6)}" lon="${lon.toFixed(6)}">${h == null ? "" : `<ele>${h.toFixed(1)}</ele>`}${plan ? `<time>${iso(t)}</time>` : ""}${more}</${k}>`;
+    const out = [], sample = (i, t) => spot("trkpt", [list[i].lat, list[i].lon], list[i].h, t); let i = 0, last = 0; out.push(sample(0, plan?.start));
+    for (let k = 1; k < points.length; k++) {   // the corners of the line, and the samples between them
+      const line = points[k].line, end = list.findLastIndex(s => s.leg === k); let x = list[i].d;
+      for (let j = 1; j < line.length - 1; j++) {
+        x += meters(line[j - 1], line[j]); while (i + 1 < end && list[i + 1].d < x - 1) if (list[++i].d > last + 1) out.push(sample(i, plan?.arrive[i])); if (x <= last) continue;
+        const a = list[i], b = list[i + 1], f = Math.min(1, Math.max(0, (x - a.d) / (b.d - a.d || 1))); out.push(spot("trkpt", line[j], a.h === null || b.h === null ? null : a.h + f * (b.h - a.h), plan && plan.leave[i] + f * (plan.arrive[i + 1] - plan.leave[i]))); last = x;
+      }
+      while (++i < end) if (list[i].d > last + 1) out.push(sample(i, plan?.arrive[i])); i = end; last = list[i].d; out.push(sample(i, plan?.arrive[i])); if (plan && plan.leave[i] > plan.arrive[i]) out.push(sample(i, plan.leave[i]));
+    }
+    const stops = list.flatMap((s, i) => s.stop === undefined ? [] : [spot("wpt", [s.lat, s.lon], s.h, plan?.arrive[i], tag("name", marks[s.stop]?.name) + tag("desc", marks[s.stop]?.desc))]);
+    return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="High Route" xmlns="http://www.topografix.com/GPX/1/1">\n<metadata>${tag("name", name)}</metadata>\n${stops.join("\n")}\n<trk>${tag("name", name)}${tag("desc", desc)}<trkseg>\n${out.join("\n")}\n</trkseg></trk>\n</gpx>\n`;
+  }
   // Fewer points, none of the left out farther than so many meters from the line
   function simplify(line, off = 3) {
     const keep = new Uint8Array(line.length), todo = [[0, line.length - 1]], w = Math.cos(line[0][0] * RAD), xy = line.map(p => [p[1] * w * RAD * 6371008.8, p[0] * RAD * 6371008.8]); keep[0] = keep[line.length - 1] = 1;
@@ -137,5 +154,5 @@ globalThis.trip = (() => {
   function hours(list, plan, all) {
     const out = []; for (let t = Math.floor(plan.start / HOUR) * HOUR; t < Math.max(plan.end, plan.start + 1); t += HOUR) { const a = Math.max(t, plan.start), b = Math.min(t + HOUR, plan.end), at = where(list, plan, (a + b) / 2), w = weather(all, at.d, Math.min(t + HOUR - 1, Math.max(t + 1, (a + b) / 2))); if (!w) { out.push(null); continue } const part = (b - a) / HOUR; out.push({ ...w, t: a, end: b, water: w.water * part, snow: w.snow * part, at }) } return out;
   }
-  return { clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, onLine, samples, spacing, smooth, climb, minutes, schedule, timeAt, moved, passes, where, places, weather, hours };
+  return { gpx, clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, onLine, samples, spacing, smooth, climb, minutes, schedule, timeAt, moved, passes, where, places, weather, hours };
 })();
