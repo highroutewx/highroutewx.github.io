@@ -6,6 +6,24 @@
   // view: { box: [west, south, east, north] in web map meters, size: [width, height] }
   const wms = (base, layer, view, more = {}) => get(base, { service: "WMS", version: "1.3.0", request: "GetMap", crs: "EPSG:3857", bbox: view.box.map(Math.round), width: view.size[0], height: view.size[1], format: "image/png", transparent: "true", layers: layer, styles: "", ...more });
   const radar = (kind, view, time) => wms(GEOMET, RADAR[kind].layer, view, { styles: RADAR[kind].style, time });
+  // The type picture has only 1 to 3 shades of each type. The snow rate from the same radars has 14 levels, and serves as the strength of every type
+  const strength = (view, time) => wms(GEOMET, "RADAR_1KM_RSNO", view, { styles: "Radar-Snow_Dis-14colors", time });
+  const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), LEVELS = 14;
+  const SHADES = Object.fromEntries(Object.entries({ rain: ["#cdfac6", "#5fe05f", "#00b400", "#007a00", "#004a00"], mix: ["#f3daf5", "#d58be0", "#b04cc2", "#84189a", "#540868"], snow: ["#d3f6fa", "#7fd6f4", "#3f9df2", "#1f50ea", "#1c0fa8"], freezing: ["#ffe0dd", "#ffa79f", "#ff5a4c", "#e81505", "#980000"], hail: ["#ffc107"] })
+    .map(([k, stops]) => { const s = stops.map(rgb); return [k, Array.from({ length: LEVELS }, (_, i) => { const at = (i / (LEVELS - 1)) ** .7 * (s.length - 1), n = Math.min(Math.floor(at), Math.max(0, s.length - 2)), f = s.length > 1 ? at - n : 0; return s[n].map((v, c) => Math.round(v + ((s[n + 1] ?? s[n])[c] - v) * f)) })] }));
+  // The colors of the type picture: [color, type, level where the other picture has none]
+  const TYPES = [["#7fe0ec", "snow", 0], ["#47a5f1", "snow", 6], ["#0000e1", "snow", 10], ["#e1bee7", "mix", 0], ["#c46dd3", "mix", 6], ["#9b26ad", "mix", 10], ["#9bfe9b", "rain", 0], ["#00cc00", "rain", 6], ["#008000", "rain", 10], ["#ffc107", "hail", 0], ["#ffccc9", "freezing", 0], ["#ff2010", "freezing", 7]].map(([c, ...t]) => [rgb(c), ...t]);
+  const STRENGTHS = ["#99ccff", "#0099ff", "#00ff66", "#00cc00", "#009900", "#006600", "#ffff00", "#ffcc00", "#ff9900", "#ff6600", "#ff0000", "#ff0099", "#9933cc", "#660099"].map((c, i) => [rgb(c), i]);
+  function nearest(list) { const known = new Map(); return (r, g, b) => { const key = r << 16 | g << 8 | b; let got = known.get(key); if (!got) { let best = Infinity; for (const x of list) { const [[R, G, B]] = x, d = (R - r) ** 2 + (G - g) ** 2 + (B - b) ** 2; if (d < best) { best = d; got = x } } known.set(key, got) } return got } }
+  const typeOf = nearest(TYPES), strengthOf = nearest(STRENGTHS);
+  // Recolors the pixels of a type picture (red, green, blue, opacity) with those of the strength picture, or null
+  function shade(type, strong) {
+    for (let i = 0; i < type.length; i += 4) {
+      if (!type[i + 3]) continue;
+      const [, kind, level] = typeOf(type[i], type[i + 1], type[i + 2]), c = SHADES[kind][strong?.[i + 3] ? strengthOf(strong[i], strong[i + 1], strong[i + 2])[1] : level];
+      type[i] = c[0]; type[i + 1] = c[1]; type[i + 2] = c[2];
+    }
+  }
   const uncovered = (kind, view, time) => wms(GEOMET, RADAR[kind].cover, view, { styles: "Radar-Coverage_Inv-LightGray", time });
   const lightning = (view, time) => wms(LIGHTNING, "ldn_lightning_strike_density", view, { time });
   // Areas under a warning, drawn by each country's service. at: changes the address, so that the browser does not show an old picture
@@ -25,7 +43,7 @@
     const text = /<Dimension[^>]*name="time"[^>]*>([^<]+)</.exec(xml)?.[1].trim();
     if (!text) return [];
     if (!text.includes("/")) return text.split(",").map(t => Date.parse(t.trim())).filter(Number.isFinite).sort((a, b) => a - b);
-    const [from, to, step] = text.split("/"), every = /PT(\d+)M/.exec(step)?.[1] * 60000, out = [];
+    const [from, to, step] = text.split("/"), [, n, unit] = /PT(\d+)([MH])/.exec(step) ?? [], every = n * (unit === "H" ? 3600e3 : 60e3), out = [];
     if (!every) return [];
     for (let t = Date.parse(from); t <= Date.parse(to); t += every) out.push(t);
     return out;
@@ -35,6 +53,74 @@
     const last = all.at(-1), recent = all.filter(t => t >= last - hours * 3600e3), skip = Math.max(1, Math.ceil((recent.length - 1) / (most - 1)));
     return recent.filter((t, i) => (recent.length - 1 - i) % skip === 0);
   }
+  // Rain and melted snow, from Canada's analysis of gauges, radar and a model. The detailed one ends near 41.7 degrees north in the west,
+  // so it is used only where it covers the whole view. 24-hour totals end at 6 or 12 UTC: whichever is newer
+  const DETAILED = [-14800000, 5140000, -6460000, 8390000];
+  const rainLayers = ({ box }, hours) => { const fine = box[0] >= DETAILED[0] && box[1] >= DETAILED[1] && box[2] <= DETAILED[2] && box[3] <= DETAILED[3], name = `${fine ? "HRDPA-Prelim_2.5km" : "RDPA-Prelim_10km"}_Precip-Accum`; return hours === 6 ? [name + "6h"] : [name + "24h-T06Z", name + "24h-T12Z"] };
+  const layerTimes = layer => get(GEOMET, { service: "WMS", version: "1.3.0", request: "GetCapabilities", layer });
+  const rain = (layer, view, time) => wms(GEOMET, layer, view, { styles: "CAPA24-LINEAR", time });
+
+  // Hail: the largest size that NOAA's radars suggest in the last hour or day (MRMS, lower 48 states), a compressed GRIB2 file with a PNG inside
+  const HAIL = "https://noaa-mrms-pds.s3.amazonaws.com/", MIN_HAIL = 6.35;   // mm; smaller sizes are mostly noise
+  function hailList(hours, now) {
+    const name = `MESH_Max_${hours * 60}min_00.50`, [day, clock] = new Date(now - 3 * 3600e3).toISOString().replace(/[-:]/g, "").split("T");
+    return get(HAIL, { "list-type": 2, prefix: `CONUS/${name}/`, "start-after": `CONUS/${name}/${day}/MRMS_${name}_${day}-${clock.slice(0, 6)}` });
+  }
+  const newestHail = xml => { const key = [...xml.matchAll(/<Key>([^<]+\.grib2\.gz)<\/Key>/g)].map(m => m[1]).sort().at(-1); if (!key) throw Error("no hail file"); return HAIL + key };
+  // { time, cells: [[mm, west, south, east, north] in degrees, smallest first] }
+  async function readHail(file) {
+    const open = (parts, kind) => new Blob(parts).stream().pipeThrough(new DecompressionStream(kind));
+    let b = new Uint8Array(file); if (b[0] === 31 && b[1] === 139) b = new Uint8Array(await new Response(open([b], "gzip")).arrayBuffer());
+    const d = new DataView(b.buffer, b.byteOffset, b.length), need = (ok, what) => { if (!ok) throw Error("hail file: " + what) }, signed = at => { const v = d.getUint16(at); return v & 32768 ? -(v & 32767) : v };
+    need(d.getUint32(0) === 0x47524942 && b[7] === 2, "format");
+    let time, grid, scale, png;
+    for (let i = 16; d.getUint32(i) !== 0x37373737;) {
+      const size = d.getUint32(i), part = b[i + 4]; need(size > 4 && i + size < b.length, "length");
+      if (part === 1) time = Date.UTC(d.getUint16(i + 12), b[i + 14] - 1, b[i + 15], b[i + 16], b[i + 17], b[i + 18]);
+      if (part === 3) { need(d.getUint16(i + 12) === 0 && b[i + 71] === 0, "grid"); grid = { wide: d.getUint32(i + 30), high: d.getUint32(i + 34), north: d.getUint32(i + 46) / 1e6, west: d.getUint32(i + 50) / 1e6 - 360, dx: d.getUint32(i + 63) / 1e6, dy: d.getUint32(i + 67) / 1e6 } }
+      if (part === 5) { need(d.getUint16(i + 9) === 41, "packing"); scale = { from: d.getFloat32(i + 11), by: 2 ** signed(i + 15), over: 10 ** signed(i + 17) } }
+      if (part === 6) need(b[i + 5] === 255, "bitmap");
+      if (part === 7) png = i + 5;
+      i += size;
+    }
+    need(time && grid && scale && png, "parts");
+    const deep = b[png + 24] / 8, wide = grid.wide * deep, data = []; need(d.getUint32(png + 16) === grid.wide && d.getUint32(png + 20) === grid.high && (deep === 1 || deep === 2) && b[png + 25] === 0 && b[png + 28] === 0, "picture");
+    for (let i = png + 8; ;) { const n = d.getUint32(i), kind = d.getUint32(i + 4); if (kind === 0x49454e44) break; if (kind === 0x49444154) data.push(b.subarray(i + 8, i + 8 + n)); i += n + 12; need(i + 8 < b.length, "picture length") }
+    // The rows are undone as they arrive, and only the cells with hail are kept: the whole grid would take 50 MB
+    const least = Math.ceil((MIN_HAIL * scale.over - scale.from) / scale.by), cells = []; let row = new Uint8Array(wide), above = new Uint8Array(wide), filter = -1, x = 0, y = 0;
+    const reader = open(data, "deflate").getReader();
+    for (let got; !(got = await reader.read()).done;) {
+      const v = got.value;
+      for (let i = 0; i < v.length;) {
+        if (filter < 0) { filter = v[i++]; continue }
+        const n = Math.min(wide - x, v.length - i), end = x + n;
+        if (filter === 0) row.set(v.subarray(i, i + n), x);
+        else if (filter === 2) for (let c = x, k = i; c < end; c++, k++) row[c] = v[k] + above[c];
+        else for (let c = x, k = i; c < end; c++, k++) {
+          const a = c < deep ? 0 : row[c - deep], u = above[c];
+          if (filter === 1) row[c] = v[k] + a; else if (filter === 3) row[c] = v[k] + (a + u >> 1);
+          else { const q = c < deep ? 0 : above[c - deep], p = a + u - q, pa = Math.abs(p - a), pu = Math.abs(p - u), pq = Math.abs(p - q); row[c] = v[k] + (pa <= pu && pa <= pq ? a : pu <= pq ? u : q) }
+        }
+        x = end; i += n;
+        if (x < wide) continue;
+        for (let c = 0; c < grid.wide; c++) {
+          const raw = deep === 1 ? row[c] : row[2 * c] << 8 | row[2 * c + 1];
+          if (raw >= least) { const lon = grid.west + (c - .5) * grid.dx, lat = grid.north - (y - .5) * grid.dy; cells.push([(scale.from + raw * scale.by) / scale.over, lon, lat - grid.dy, lon + grid.dx, lat]) }
+        }
+        [row, above] = [above, row]; x = 0; y++; filter = -1;
+      }
+    }
+    need(y === grid.high && x === 0, "rows");
+    return { time, cells: cells.sort((a, c) => a[0] - c[0]) };
+  }
+  // Where those cells are on a picture of a view: [mm, x, y, width, height], at least 2 pixels wide
+  function hailBoxes(cells, { box: [w, , e, n], size: [wide] }) {
+    const k = wide / (e - w), px = lon => (lon / 180 * 20037508.34 - w) * k, py = lat => (n - Math.asinh(Math.tan(lat * Math.PI / 180)) * 6378137) * k;
+    return cells.map(([mm, a, s, c, t]) => { const x = px(a), y = py(t); return [mm, x, y, Math.max(2, px(c) - x), Math.max(2, py(s) - y)] });
+  }
+
+  // Snow that has fallen: Snow Stake's layer, squares of 256 pixels up to zoom 7. A square that is not there has no snow, if its layer has an "ok" file
+  const SNOW = "https://snowstake.github.io/", snow = { info: SNOW + "info.json", ok: hours => `${SNOW}values/past-${hours / 24}day/ok`, tile: (hours, { z, x, y }, v) => `${SNOW}tiles/past-${hours / 24}day/${z}/${x}/${y}.png?v=${encodeURIComponent(v)}`, zoom: 7 };
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z/, "Z");
 
   // Stations, from the Iowa Environmental Mesonet, a file for each network: airports for every state and province, then roads and
@@ -112,5 +198,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { radar, uncovered, lightning, warnings, anyWarnings, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { radar, strength, shade, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

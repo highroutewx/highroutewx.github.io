@@ -26,6 +26,18 @@ same([us.text, us.advice, us.until, us.hard], ["Gusts to 50 mph.\n\n* WHERE...Hi
 same(W.sorted([{ hard: 1 }, { hard: 4 }, { hard: 2 }]).map(w => w.hard), [4, 2, 1]);
 const any = W.anyWarnings({ box: [-12050000, 4550000, -11050000, 5550000] }).map(u => new URL(u).searchParams);
 same(any[0].get("geometry"), "-11950000,4650000,-11150000,5450000"); const [w, s, e, n] = any[1].get("bbox").split(",").map(Number); assert(Math.abs(w + 107.348) < .01 && Math.abs(s - 38.49) < .1 && e > w && n > s && n < 45);
+// Radar shades: the type gives the hue, the other picture the strength; without it the service's own level counts
+const px = (...c) => new Uint8ClampedArray(c.flatMap(h => h ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).concat(255) : [0, 0, 0, 0])), first = px("#7fe0ec", "#80e0ea", "#7fe0ec", null, "#00cc00");
+W.shade(first, px("#99ccff", "#ffff00", null, "#ff0000", "#660099"));
+same([...first], [...W.SHADES.snow[0], 255, ...W.SHADES.snow[6], 255, ...W.SHADES.snow[0], 255, 0, 0, 0, 0, ...W.SHADES.rain[13], 255]);
+const alone = px("#0000e1", "#ffc107"); W.shade(alone, null); same([...alone], [...W.SHADES.snow[10], 255, ...W.SHADES.hail[0], 255]);
+for (const k of ["rain", "mix", "snow", "freezing"]) assert(new Set(W.SHADES[k].map(String)).size === 14);
+// Recent rain, snow and hail
+same(W.readTimes('<Dimension name="time">2026-12-20T12:00:00Z/2026-12-21T12:00:00Z/PT24H</Dimension>').length, 2);
+same(W.rainLayers({ box: [-13000000, 6000000, -12000000, 7000000] }, 6), ["HRDPA-Prelim_2.5km_Precip-Accum6h"]); same(W.rainLayers({ box: [-13000000, 4500000, -12000000, 5500000] }, 24), ["RDPA-Prelim_10km_Precip-Accum24h-T06Z", "RDPA-Prelim_10km_Precip-Accum24h-T12Z"]);
+assert(new URL(W.hailList(1, Date.UTC(2026, 11, 22, 1))).searchParams.get("start-after").endsWith("/20261221/MRMS_MESH_Max_60min_00.50_20261221-220000"));
+assert(W.newestHail("<Key>a/1.grib2.gz</Key><Key>a/2.grib2.gz</Key>").endsWith("/a/2.grib2.gz")); assert.throws(() => W.newestHail("<x/>"));
+const [box] = W.hailBoxes([[30, 0, 0, 90, 60]], { box: [0, 0, 20037508.34, 20037508.34], size: [1000, 1000] }); assert(Math.abs(box[1]) < .01 && Math.abs(box[3] - 500) < .01 && Math.abs(box[2] + box[4] - 1000) < .01);
 // Units and wind directions
 same([W.units(true).temp(14), W.units(false).temp(-3.6), W.units(true).wind(10), W.units(false).wind(10)], ["-10°", "-4°", 19, 12]); same([0, 359, 45, 200].map(W.compass), ["N", "N", "NE", "SSW"]);
 console.log("ok");

@@ -74,13 +74,18 @@ The page reads every service directly; there is no server or scheduled job of ou
 
 | Part | Source | Notes |
 |---|---|---|
-| Radar loop, by type or rate | ECCC GeoMet, North American composite (`Radar_1km_SfcPrecipType`, `RADAR_1KM_RRAI`) | US and Canada in one; every 6 minutes, 3 hours back; 11 pictures per loop. Areas without radar are shaded |
+| Radar loop, by type or rate | ECCC GeoMet, North American composite (`Radar_1km_SfcPrecipType`, `RADAR_1KM_RRAI`; the 14 shades of each type come from `RADAR_1KM_RSNO`) | US and Canada in one; every 6 minutes, 3 hours back; 11 pictures per loop. Areas without radar are shaded |
 | Warning areas | NOAA `watch_warn_adv` map service; ECCC `Current-Alerts` (marked experimental by ECCC) | Each country's own colors. NOAA's sometimes takes over 7 seconds: the page says it is loading |
 | Warning texts | api.weather.gov and api.weather.gc.ca, at the point tapped | If one country fails, the popup says so |
 | Stations | Iowa Environmental Mesonet, per state or province | Airports from zoom 6, road stations from 7, remote (mountain, river) from 8. Public domain, credit appreciated. NOAA's own station map service was tried and left out: it had no Colorado stations |
 | Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes |
 
-Left for later: areas of hail (MRMS), recent rain and snowfall, avalanche forecasts, roads and names over the satellite pictures, and the Android app.
+| Recent rain | ECCC precipitation analysis: HRDPA 2.5 km where it covers the whole view, RDPA 10 km elsewhere | 6 or 24 hours, with melted snow; US and Canada. NOAA's MRMS rainfall was left out: radar only, which misses much in mountains |
+| Recent snow | Snow Stake's published squares (`past-1day` to `past-3day`) | 24, 48 or 72 hours |
+| Recent hail | NOAA MRMS `MESH_Max_60min` and `MESH_Max_1440min`, public files on AWS, read by the page | Lower 48 states. Estimated from radar: high peaks can show false hail |
+| State and province lines | Natural Earth 1:10m (`borders.json`, made by `tests/borders.py`) | Terrain map only, below zoom 10 |
+
+Left for later: avalanche forecasts, roads and names over the satellite pictures, and the Android app.
 
 ## Storage and servers
 
