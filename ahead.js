@@ -183,7 +183,7 @@ function mode() {
   for (const k in DRAW) DRAW[k](); loopPanel(); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low(); document.dispatchEvent(new Event("mode"));
 }
 choice("mode", [["now", "Conditions"], ["forecast", "Forecast"], ["route", "Route"]], "mode", mode);
-choice("aheads", [["rain", "Rain, snow"], ["wind", "Wind"], ["temp", "Temp"], ["sky", "Sky"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"], ["air", "Air"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
+choice("aheads", [["rain", "Precip"], ["wind", "Wind"], ["temp", "Temp"], ["sky", "Sky"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"], ["air", "Air"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
 document.addEventListener("units", () => { aheadKey(); drawAhead() }); document.addEventListener("air", () => { if (ahead()) { clearAhead(); drawAhead() } });
 let settleAhead; map.on("moveend resize", () => { clearTimeout(settleAhead); settleAhead = setTimeout(() => { if (ahead()) drawAhead() }, 350) });
 setInterval(() => { if (!document.hidden && ahead() && (Date.now() > (hoursAhead[0] ?? 0) || !runs)) startAhead() }, 5 * MINUTE); document.addEventListener("visibilitychange", () => { if (document.hidden) stopAhead(); else if (ahead() && Date.now() > (hoursAhead[0] ?? 0)) startAhead() });

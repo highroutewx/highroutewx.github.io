@@ -388,6 +388,8 @@ for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 7
 }
 $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $("info").onclick = () => $("about").showModal(); $("aboutclose").onclick = () => $("about").close();
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
+// On phones the map buttons sit above the lower panel, and as much lower as they need when it is tall
+const lift = () => { for (const id of ["side", "menu"]) document.body.style.setProperty("--" + id, Math.max(8, Math.min($("low").offsetHeight + 30, innerHeight - 114 - $(id).offsetHeight)) + "px") }, lifts = new ResizeObserver(lift); for (const id of ["low", "side", "menu"]) lifts.observe($(id)); addEventListener("resize", lift);
 const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => menu($("menu").hidden); map.on("mousedown touchstart", () => menu(false));
 $("keys").onclick = () => { set.keys = !set.keys; keep(); low() };
 choice("airwhat", [["aqi", "AQI"], ["smoke", "Smoke"]], "air", () => { airLayer(); document.dispatchEvent(new Event("air")) });
