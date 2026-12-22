@@ -162,6 +162,10 @@
     for (let i = 0; i < sum.length; i++) { let k = -1; while (k < RAINS.length - 1 && sum[i] >= RAINS[k + 1][0]) k++; if (k >= 0) { const c = RAINS[k][2]; out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; out[i * 4 + 3] = 255 } }
     return out;
   }
+  // Where the pixels of a view are in a grid, in cells. at: west, north and size of a cell, as the service trims a grid to its own area; without it the grid fills the view
+  function cellsIn({ cols, rows, at }, { box: [w, s, e, n], size: [wide, high] }) {
+    const [west, north, dx, dy] = at ?? [w, n, (e - w) / cols, (n - s) / rows]; return [Array.from({ length: wide }, (_, x) => (w + (x + .5) / wide * (e - w) - west) / dx - .5), Array.from({ length: high }, (_, y) => (north - n + (y + .5) / high * (n - s)) / dy - .5)];
+  }
   // A grid at other places, along a smooth curve (cubic B-spline), first across and then down
   function curved(v, cols, rows, X, Y) {
     const W = X.length, mid = new Float32Array(W * rows), out = new Float32Array(W * Y.length), hold = (i, n) => i < 0 ? 0 : i >= n ? n - 1 : i, at = p => { const i = Math.floor(p), f = p - i; return [i, (1 - f) ** 3 / 6, (3 * f ** 3 - 6 * f * f + 4) / 6, (-3 * f ** 3 + 3 * f * f + 3 * f + 1) / 6, f ** 3 / 6] };
@@ -175,9 +179,23 @@
     const many = Math.max(1, Math.round((X[wide - 1] - X[0]) / (wide - 1) * 1.8)), left = Math.floor(X[0] / many) - 2, top = Math.floor(Y[0] / many) - 2, cols = Math.floor(X[wide - 1] / many) + 4 - left, rows = Math.floor(Y[high - 1] / many) + 4 - top, mean = new Float32Array(cols * rows), known = new Float32Array(cols * rows);
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) { let t = 0, k = 0; for (let b = 0; b < many; b++) { const y = (top + r) * many + b; if (y < 0 || y >= grid.high) continue; for (let a = 0; a < many; a++) { const x = (left + c) * many + a; if (x < 0 || x >= grid.wide) continue; const q = grid.cells[y * grid.wide + x]; if (q < 255) { t += PACKED[q]; k++ } } } if (k) { mean[r * cols + c] = t / k; known[r * cols + c] = 1 } }
     const near = Array.from(X, v => (v - (many - 1) / 2) / many - left), down = Array.from(Y, v => (v - (many - 1) / 2) / many - top), amount = curved(mean, cols, rows, near, down), sure = curved(known, cols, rows, near, down);
-    const mx = Array.from({ length: wide }, (_, x) => (x + .5) / wide * model.cols - .5), my = Array.from({ length: high }, (_, y) => (y + .5) / high * model.rows - .5), share = curved(Float32Array.from(model.rain, (v, i) => rainShare(v, model.all[i], model.temp[i])), model.cols, model.rows, mx, my), own = curved(model.rain.map(v => v > 0 && v < 2000 ? v : 0), model.cols, model.rows, mx, my), out = new Float32Array(wide * high);
+    const [mx, my] = cellsIn(model, { box: [w, s, e, n], size: [wide, high] }), within = (x, y) => mx[x] >= -.5 && mx[x] < model.cols - .5 && my[y] >= -.5 && my[y] < model.rows - .5, share = curved(Float32Array.from(model.rain, (v, i) => rainShare(v, model.all[i], model.temp[i])), model.cols, model.rows, mx, my), own = curved(model.rain.map(v => v > 0 && v < 2000 ? v : 0), model.cols, model.rows, mx, my), out = new Float32Array(wide * high);
     // From one source to the other over 1.5 degrees at the edge of the measured grid
-    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) { const i = y * wide + x, has = sure[i], f = has > .5 ? Math.min(1, Math.max(0, Math.min(X[x], grid.wide - X[x], Y[y], grid.high - Y[y]) * grid.dx / 1.5)) : 0; out[i] = (f && amount[i] / has * share[i] * f) + own[i] * (1 - f) }
+    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) { const i = y * wide + x, has = sure[i], f = has > .5 ? Math.min(1, Math.max(0, Math.min(X[x], grid.wide - X[x], Y[y], grid.high - Y[y]) * grid.dx / 1.5)) : 0; out[i] = (f && amount[i] / has * share[i] * f) + (within(x, y) ? own[i] : 0) * (1 - f) }
+    return out;
+  }
+
+  // Snow on the ground beyond Snow Stake's map (24.1 to 53.96° north, 126.2 to 62.3° west): Canada's analysis at 2.5 km, and its global model where that has none (western Alaska)
+  const MAPPED = [-126.2, 24.1, -62.3, 53.96], degrees = ([w, s, e, n]) => [w / 20037508.34 * 180, Math.atan(Math.sinh(s / 6378137)) * 180 / Math.PI, e / 20037508.34 * 180, Math.atan(Math.sinh(n / 6378137)) * 180 / Math.PI];
+  const beyond = ({ box }) => { const b = degrees(box); return b[0] < MAPPED[0] || b[1] < MAPPED[1] || b[2] > MAPPED[2] || b[3] > MAPPED[3] };
+  function depthCoverages({ box: [w, s, e, n] }) {
+    return [["CaLDAS-NSRPS_2.5km_SnowDepth", 2500], ["GDPS_15km_SnowDepth", 15000]].map(([layer, cell]) => { const one = cell * Math.cosh((s + n) / 2 / 6378137), cells = m => Math.min(400, Math.max(4, Math.ceil(m / one))); return `${GEOMET}?service=WCS&version=2.0.1&request=GetCoverage&format=image/tiff&subsettingcrs=EPSG:3857&outputcrs=EPSG:3857&subset=x(${Math.round(w)},${Math.round(e)})&subset=y(${Math.round(s)},${Math.round(n)})&scalesize=x(${cells(e - w)}),y(${cells(n - s)})&coverageid=${layer}` });
+  }
+  // grids: { cols, rows, v: meters } of those two; bands: inches where the colors start
+  function depthPicture([fine, coarse], { box: [w, s, e, n], size: [wide, high] }, bands, colors, out = new Uint8ClampedArray(wide * high * 4)) {
+    const tidy = g => g.v.map(v => v > 0 && v < 100 ? v * 39.37 : 0), over = (v, g) => { const [X, Y] = cellsIn(g, { box: [w, s, e, n], size: [wide, high] }), o = curved(v, g.cols, g.rows, X, Y); Y.forEach((q, y) => X.forEach((p, x) => { if (p < -.5 || q < -.5 || p >= g.cols - .5 || q >= g.rows - .5) o[y * wide + x] = 0 })); return o }, a = tidy(fine), depth = over(a, fine), has = over(a.map(v => v > 0 ? 1 : 0), fine), rest = over(tidy(coarse), coarse), shades = colors.map(rgb);
+    for (let y = 0, i = 0; y < high; y++) { const lat = Math.atan(Math.sinh((n - (y + .5) / high * (n - s)) / 6378137)) * 180 / Math.PI, inside = lat >= MAPPED[1] && lat <= MAPPED[3]; for (let x = 0; x < wide; x++, i++) {
+      const lon = (w + (x + .5) / wide * (e - w)) / 20037508.34 * 180; if (inside && lon >= MAPPED[0] && lon <= MAPPED[2]) continue; const v = has[i] > .5 ? depth[i] / has[i] : rest[i]; let k = -1; while (k < bands.length - 1 && v >= bands[k + 1]) k++; if (k >= 0) { out.set(shades[k], i * 4); out[i * 4 + 3] = 165 } } }   // as see-through as Snow Stake's squares
     return out;
   }
 
@@ -255,7 +273,7 @@
   }
 
   // Snow that has fallen: Snow Stake's layer, squares of 256 pixels up to zoom 7. A square that is not there has no snow, if its layer has an "ok" file
-  const fallen = hours => hours < 24 ? `past-${hours}hour` : `past-${hours / 24}day`, SNOW = "https://snowstake.github.io/", snow = { info: SNOW + "info.json", ok: hours => `${SNOW}values/${fallen(hours)}/ok`, tile: (hours, { z, x, y }, v) => `${SNOW}tiles/${fallen(hours)}/${z}/${x}/${y}.png?v=${encodeURIComponent(v)}`, zoom: 7 };
+  const fallen = hours => hours === "depth" ? hours : hours < 24 ? `past-${hours}hour` : `past-${hours / 24}day`, SNOW = "https://snowstake.github.io/", snow = { info: SNOW + "info.json", ok: hours => `${SNOW}values/${fallen(hours)}/ok`, tile: (hours, { z, x, y }, v) => `${SNOW}tiles/${fallen(hours)}/${z}/${x}/${y}.png?v=${encodeURIComponent(v)}`, zoom: 7 };
   const iso = t => new Date(t).toISOString().replace(/\.\d+Z/, "Z");
 
   // Stations, from the Iowa Environmental Mesonet, a file for each network: airports for every state and province, then roads and
@@ -333,5 +351,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, near, apart, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, layerTimes, RAINS, rainModel, rainCoverages, rainShare, rainAmounts, rainPicture, fileList, newestFiles, readHail, readTotals, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, near, apart, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, layerTimes, RAINS, rainModel, rainCoverages, rainShare, rainAmounts, rainPicture, fileList, newestFiles, readHail, readTotals, hailBoxes, beyond, depthCoverages, depthPicture, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

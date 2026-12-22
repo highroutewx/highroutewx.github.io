@@ -137,6 +137,10 @@ Levels: cold from a wind chill of -18 °F (dangerous from -35), heat from a heat
 - Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
 - No Worker is needed for a routing key: snapping is our own (see stage 3). The sync code will need one. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: stage 2 did not need it.
 
+## Snow depth layer
+
+Conditions, Snow depth: Snow Stake's `tiles/depth/` (SNODAS) from 24.1 to 53.96° north and 126.2 to 62.3° west; beyond it ECCC's `CaLDAS-NSRPS_2.5km_SnowDepth` and, where that has none, `GDPS_15km_SnowDepth`, through GeoMet WCS, in the same colors. One of recent precipitation and snow depth shows at a time.
+
 ## Avalanche hazard on routes
 
 Worth doing, framed carefully:
@@ -145,7 +149,7 @@ Worth doing, framed carefully:
 - Each stretch uses the forecast for the day it is traveled: today's forecast for today, and the next day's where the center publishes one (often only a danger level, with fewer details than today's).
 - Days with no forecast (usually from the third day on, a day the center does not publish, or outside its season) are marked on the plot and the map as "Avalanche terrain, no forecast for this day", never as low hazard.
 - A forecast is replaced by the next one when the center publishes it (typically early morning); the trip forecast says which forecast each day used.
-- Only where 8 in or more of snow lies on that part of the route or on the steep slopes within 900 m above it, also outside the zones of the avalanche centers and in any season (then gray). Depth: Snow Stake's `values/depth/` (SNODAS, 1 km, daily), Open-Meteo's `snow_depth` beyond it, plus the forecast's new snow until then, less melt. Where no depth is known, the slope counts (without a forecast only from November to May).
+- Only where 8 in or more of snow lies on that part of the route or on the steep slopes within 900 m above it, also outside the zones of the avalanche centers and in any season (then gray). Depth: Snow Stake's `values/depth/` (SNODAS, 1 km, daily), Open-Meteo's `snow_depth` beyond it, plus what fell since that analysis (`past-…`), plus Snow Stake's forecast totals (`1day` to `gefs-15day`) until the traveler is there, spread over the hours as in the route's forecast, less melt; without those files, the route forecast's own snow. Where no depth is known, the slope counts (without a forecast only from November to May).
 - Never imply that unflagged parts are safe: terrain data at 10–30 m misses small terrain traps, and forecasts cover whole regions. Always point to the avalanche center's forecast.
 
 Also flag any flash flood or blizzard warning the route passes through: simpler and more reliable than the terrain-based flags alone.

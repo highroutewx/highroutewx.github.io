@@ -113,7 +113,7 @@ globalThis.forecast = (() => {
     const cols = Math.min(cells.cols, Math.max(4, Math.ceil((box[2] - box[0]) / 12000))), rows = Math.min(cells.rows, Math.max(4, Math.ceil((box[3] - box[1]) / 12000)));
     return `${GEOMET}?service=WCS&version=2.0.1&request=GetCoverage&format=image/tiff&subsettingcrs=EPSG:3857&outputcrs=EPSG:3857&subset=x(${Math.round(box[0])},${Math.round(box[2])})&subset=y(${Math.round(box[1])},${Math.round(box[3])})&scalesize=x(${cols}),y(${rows})&coverageid=${layer}&time=${iso(t)}:00Z`;
   };
-  function whole(buffer) { const h = head(buffer), v = new Float32Array(h.cols * h.rows); h.starts.forEach((s, i) => v.set(block(h, new Uint8Array(buffer, s, h.sizes[i])).subarray(0, v.length - i * h.high * h.cols), i * h.high * h.cols)); return { cols: h.cols, rows: h.rows, v } }
+  function whole(buffer) { const h = head(buffer), v = new Float32Array(h.cols * h.rows); h.starts.forEach((s, i) => v.set(block(h, new Uint8Array(buffer, s, h.sizes[i])).subarray(0, v.length - i * h.high * h.cols), i * h.high * h.cols)); return { cols: h.cols, rows: h.rows, v, ...(h.step && h.tie && { at: [h.tie[3], h.tie[4], h.step[0], h.step[1]] }) } }
   function spread({ cols, rows, v }, cells, exact) {
     const out = new Float32Array(cells.cols * cells.rows);
     for (let r = 0; r < cells.rows; r++) for (let c = 0; c < cells.cols; c++) {

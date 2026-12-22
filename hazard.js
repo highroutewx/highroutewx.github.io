@@ -42,7 +42,7 @@ globalThis.hazard = (() => {
   }
 
   // ---- Snow on the ground, in inches. Snow Stake's numbers from NOAA's daily analysis (SNODAS), about 1 km, for the lower 48 and southern Canada: files for the squares of zoom 7, 258 x 258 with an edge of one
-  const NEED = 8, DEPTH = "https://snowstake.github.io/values/depth/", SIDE = 258, charted = (lat, lon) => lat >= 24.1 && lat <= 53.96 && lon >= -126.2 && lon <= -62.3;
+  const NEED = 8, VALUES = "https://snowstake.github.io/values/", SIDE = 258, charted = (lat, lon) => lat >= 24.1 && lat <= 53.96 && lon >= -126.2 && lon <= -62.3;
   async function readDepth(zipped) {
     const b = new Uint8Array(await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()), n = SIDE * SIDE; if (b.length !== 2 * n) throw Error("unreadable"); const v = new Uint16Array(n);
     for (let i = 0; i < n; i++) v[i] = b[i] | b[n + i] << 8; for (let i = 0; i < n; i++) if (i % SIDE) v[i] += v[i - 1]; for (let i = SIDE; i < n; i++) v[i] += v[i - SIDE]; return v;
@@ -51,8 +51,17 @@ globalThis.hazard = (() => {
   // Elsewhere: the snow depth of the weather model at some places
   const depthsAt = list => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: list.map(p => p.lat.toFixed(4)).join(), longitude: list.map(p => p.lon.toFixed(4)).join(), hourly: "snow_depth", forecast_days: 16, timeformat: "unixtime" });
   const modelDepth = (a, now) => { const i = a.hourly.time.findLastIndex(t => t * 1000 <= now), v = a.hourly.snow_depth[Math.max(0, i)]; return v === null || v === undefined ? null : v * 39.37 };
-  /** New snow on the ground at each hour of a place's forecast, in inches: it melts by about 0.3 in a day for each degree above 34 °F. The snow that is there now is left as it is */
-  function piles(hours) { let on = 0; return hours.map(h => on = Math.max(0, on + h.snow / 2.54 - Math.max(0, h.temp - 34) * .3 / 24)) }
+  /** New snow of each hour of a place's forecast, in inches. stake: Snow Stake's totals there, [[time, inches since the first time], …] in order of time: they say how much falls between two times, the place's own forecast when. before: what fell ahead of its first hour */
+  function matched(hours, stake) {
+    const each = hours.map(h => h.snow / 2.54); let before = 0; if (!stake || stake.length < 2) return { each, before };
+    for (let k = 1; k < stake.length; k++) {
+      const [a, low] = stake[k - 1], [b, high] = stake[k], fall = Math.max(0, high - low), first = hours[0].t - HOUR, early = Math.min(1, Math.max(0, (first - a) / (b - a))), at = hours.flatMap((h, i) => h.t > a && h.t <= b ? [i] : []); before += fall * early;
+      const own = at.reduce((s, i) => s + each[i], 0); for (const i of at) each[i] = fall * (1 - early) * (own > .05 ? each[i] / own : 1 / at.length);
+    }
+    return { each, before };
+  }
+  /** New snow on the ground at each hour, in inches: it melts by about 0.3 in a day for each degree above 34 °F. The snow that is there now is left as it is */
+  function piles(hours, stake) { const { each, before } = matched(hours, stake); let on = before; return hours.map((h, i) => on = Math.max(0, on + each[i] - Math.max(0, h.temp - 34) * .3 / 24)) }
   /** The steep slopes that can matter: with 8 in or more on them, or on the route here. An unknown depth counts */
   const loaded = (f, more = 0) => { const here = f.snow ?? null, enough = v => v + more >= NEED; return here !== null && enough(here) ? f.steep : f.steep.filter(s => s.snow === undefined || s.snow === null || enough(s.snow)) };
 
@@ -98,9 +107,9 @@ globalThis.hazard = (() => {
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
   // snowy(t): whether it is the season, for places where the snow depth is not known
   /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */
-  function periods(list, plan, all, facts, bulletins, snowy, weather) {
+  function periods(list, plan, all, facts, bulletins, snowy, weather, stake = () => null) {   // stake(d): see matched
     const moments = []; list.forEach((s, i) => { moments.push([i, plan.arrive[i]]); for (let t = plan.arrive[i] + 15 * 60e3; t < plan.leave[i]; t += 15 * 60e3) moments.push([i, t]); if (plan.leave[i] > plan.arrive[i]) moments.push([i, plan.leave[i]]) });
-    const heaps = new Map(), fresh = (d, t) => { const p = place(d); if (!heaps.has(p)) heaps.set(p, piles(p.hours)); const h = heaps.get(p); return h[Math.max(0, Math.min(h.length - 1, Math.floor((t - p.hours[0].t) / HOUR)))] }, place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
+    const heaps = new Map(), fresh = (d, t) => { const p = place(d); if (!heaps.has(p)) heaps.set(p, piles(p.hours, stake(p.d))); const h = heaps.get(p); return h[Math.max(0, Math.min(h.length - 1, Math.floor((t - p.hours[0].t) / HOUR)))] }, place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
     const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
     const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
       let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = 0; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
@@ -121,5 +130,5 @@ globalThis.hazard = (() => {
     }
     return out.sort((a, b) => a.from - b.from);
   }
-  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, DEPTH, charted, readDepth, depthIn, depthsAt, modelDepth, piles, loaded, slope, ground, periods, exposed, feels };
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, VALUES, matched, charted, readDepth, depthIn, depthsAt, modelDepth, piles, loaded, slope, ground, periods, exposed, feels };
 })();
