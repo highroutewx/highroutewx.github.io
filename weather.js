@@ -12,6 +12,12 @@
   const warnings = (view, at) => [
     get(NOAA + "eventdriven/rest/services/WWA/watch_warn_adv/MapServer/export", { bbox: view.box.map(Math.round), bboxSR: 3857, imageSR: 3857, size: view.size, format: "png32", transparent: true, layers: "show:0,1", f: "image", at }),
     wms(GEOMET, "Current-Alerts", view, { at })];
+  // How to ask each country whether anything is in effect in the middle 80% of a view (its edges may only touch an area). To check a blank picture
+  function anyWarnings({ box: [w, s, e, n] }) {
+    const x = (e - w) / 10, y = (n - s) / 10, box = [w + x, s + y, e - x, n - y], lon = v => v / 20037508.34 * 180, lat = v => Math.atan(Math.sinh(v / 6378137)) * 180 / Math.PI;
+    return [get(NOAA + "eventdriven/rest/services/WWA/watch_warn_adv/MapServer/1/query", { where: "1=1", geometry: box.map(Math.round), geometryType: "esriGeometryEnvelope", inSR: 3857, spatialRel: "esriSpatialRelIntersects", returnCountOnly: true, f: "json" }),
+      get("https://api.weather.gc.ca/collections/weather-alerts/items", { f: "json", lang: "en", limit: 200, skipGeometry: true, bbox: [lon(box[0]), lat(box[1]), lon(box[2]), lat(box[3])].map(v => v.toFixed(3)) })];
+  }
   const times = { radar: kind => get(GEOMET, { service: "WMS", version: "1.3.0", request: "GetCapabilities", layer: RADAR[kind].layer }), lightning: get(LIGHTNING, { service: "WMS", version: "1.3.0", request: "GetCapabilities" }) };
 
   // The times that a service has, from its description: "from/to/PT6M" or a list. In milliseconds, oldest first
@@ -106,5 +112,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { radar, uncovered, lightning, warnings, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { radar, uncovered, lightning, warnings, anyWarnings, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

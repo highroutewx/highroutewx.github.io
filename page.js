@@ -20,7 +20,7 @@ function low() { $("low").hidden = !set.on.radar && !set.on.lightning && !troubl
 const view = () => { const s = map.getSize(), b = map.getPixelBounds(), at = p => map.options.crs.project(map.unproject(p)), a = at(b.getBottomLeft()), c = at(b.getTopRight()); return { box: [a.x, a.y, c.x, c.y], size: [s.x, s.y], bounds: map.getBounds() } };
 function picture(url, v, pane, opacity) {
   const p = L.imageOverlay(url, v.bounds, { pane, opacity: 0 });
-  p.wanted = opacity; p.ready = new Promise((done, fail) => { p.on("load", done); p.on("error", () => fail(Error("picture"))) }); p.ready.catch(() => { });
+  p.wanted = opacity; p.ready = new Promise((done, fail) => { p.on("load", done); p.on("error", () => fail(Error("picture"))) }); p.ready.catch(() => { }); if (url.startsWith("blob:")) p.on("remove", () => URL.revokeObjectURL(url));
   return p.addTo(map);
 }
 // One picture that is replaced once its successor is there
@@ -33,14 +33,29 @@ function still(name, pane, opacity, urls) {
     let list;
     try { list = await urls(v) } catch { clearTimeout(wait); if (mine === turn) trouble(name, WHAT[name]); return }
     if (mine !== turn) return clearTimeout(wait);
-    const next = list.map(u => picture(u, v, pane, opacity)), done = await Promise.allSettled(next.map(p => p.ready)); clearTimeout(wait);
+    const done = await Promise.allSettled(list.map(async u => { const p = picture(await u, v, pane, opacity); try { await p.ready } catch (e) { p.remove(); throw e } return p })), next = done.flatMap(d => d.value ?? []); clearTimeout(wait);
     if (mine !== turn) { next.forEach(p => p.remove()); return }
-    shown.forEach(p => p.remove()); shown = next.filter((p, i) => { if (done[i].status === "fulfilled") { p.setOpacity(p.wanted); return true } p.remove(); return false });
+    shown.forEach(p => p.remove()); shown = next; next.forEach(p => p.setOpacity(p.wanted));
     trouble(name, done.some(d => d.status === "rejected") ? WHAT[name] : "");
   };
 }
 const WHAT = { warnings: "Some warnings could not be loaded.", lightning: "Lightning could not be loaded.", radar: "Radar could not be loaded." };
-const drawWarnings = still("warnings", "warnings", .5, v => W.warnings(v, Math.floor(Date.now() / (2 * MINUTE))));
+// A blank picture of the warnings is believed only if the service also says that there are none in view; otherwise it is asked again
+async function blank(blob) {
+  const m = await createImageBitmap(blob), c = Object.assign(document.createElement("canvas"), { width: m.width, height: m.height }), x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(m, 0, 0); const d = x.getImageData(0, 0, m.width, m.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false;
+  return true;
+}
+const some = [a => { if (!(a.count >= 0)) throw Error("count"); return a.count > 0 }, a => W.readCanada(a).length > 0];
+async function trusted(url, i, v) {
+  for (let go = 0; go < 3; go++) {
+    if (go) await new Promise(r => setTimeout(r, 1500));
+    const b = await fetched(url + (go ? "&again=" + go : ""), "blob");
+    if (!await blank(b) || !await fetched(W.anyWarnings(v)[i]).then(some[i]).catch(() => true)) return URL.createObjectURL(b);
+  }
+  throw Error("blank");
+}
+const drawWarnings = still("warnings", "warnings", .5, v => W.warnings(v, Math.floor(Date.now() / (2 * MINUTE))).map((u, i) => trusted(u, i, v)));
 let struck = null;
 const drawLightning = still("lightning", "lightning", .9, async v => {
   const all = W.readTimes(await fetched(W.times.lightning, "text")), last = all.at(-1);

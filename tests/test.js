@@ -24,6 +24,8 @@ same(W.readCanada({ features: [ca({}), ca({}), ca({ alert_text_en: "b", status_e
 const us = W.readUS({ features: [{ properties: { event: "Wind Advisory", severity: "Moderate", description: "Gusts to\n50 mph.\n\n* WHERE...Hills\nand peaks.", instruction: null, expires: "2026-12-22T10:00:00-07:00", ends: null } }] })[0];
 same([us.text, us.advice, us.until, us.hard], ["Gusts to 50 mph.\n\n* WHERE...Hills and peaks.", "", Date.parse("2026-12-22T17:00:00Z"), 2]);
 same(W.sorted([{ hard: 1 }, { hard: 4 }, { hard: 2 }]).map(w => w.hard), [4, 2, 1]);
+const any = W.anyWarnings({ box: [-12050000, 4550000, -11050000, 5550000] }).map(u => new URL(u).searchParams);
+same(any[0].get("geometry"), "-11950000,4650000,-11150000,5450000"); const [w, s, e, n] = any[1].get("bbox").split(",").map(Number); assert(Math.abs(w + 107.348) < .01 && Math.abs(s - 38.49) < .1 && e > w && n > s && n < 45);
 // Units and wind directions
 same([W.units(true).temp(14), W.units(false).temp(-3.6), W.units(true).wind(10), W.units(false).wind(10)], ["-10°", "-4°", 19, 12]); same([0, 359, 45, 200].map(W.compass), ["N", "N", "NE", "SSW"]);
 console.log("ok");
