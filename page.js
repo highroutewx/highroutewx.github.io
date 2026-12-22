@@ -286,29 +286,12 @@ function lightKey() {
 }
 
 // ---- Controls
-const sheet = (url, more) => L.tileLayer(url, { maxZoom: 16, ...more });
-const BASE = {
-  terrain: ["Terrain", () => sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })],
-  usgs: ["USGS", () => sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })],
-  photo: ["Satellite", () => sheet("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", { maxNativeZoom: 15, attribution: '<a href="https://cloudless.eox.at">EOxCloudless</a> by EOX (Copernicus Sentinel data 2016)' })] };
-let ground = null, borders = null;
-function base() { ground?.remove(); ground = (BASE[set.base] ?? BASE.terrain)[1]().addTo(map); lines() }
-// Lines between states, provinces and countries on the terrain map, up to the zoom where it has clear ones of its own. borders.json: steps in 1/1000 degree
-map.createPane("borders").style.cssText = "z-index:345;pointer-events:none";
-function lines() { if (borders) map.getZoom() < 10 && (set.base === "terrain" || !BASE[set.base]) ? borders.addTo(map) : borders.remove() }
-fetched("borders.json").then(all => {
-  const renderer = L.canvas({ pane: "borders", padding: .3 }), path = flat => { const p = []; let x = 0, y = 0; for (let i = 0; i < flat.length; i += 2) p.push([(y += flat[i + 1]) / 1000, (x += flat[i]) / 1000]); return p };
-  const draw = (list, ...looks) => looks.map(look => L.polyline(list.map(path), { renderer, interactive: false, smoothFactor: 1.2, lineJoin: "round", ...look }));
-  borders = L.layerGroup([...draw(all.states, { color: "#04130c", weight: 3, opacity: .6 }, { color: "#fff", weight: 1.2, opacity: .95 }), ...draw(all.countries, { color: "#04130c", weight: 4.2, opacity: .6 }, { color: "#fff", weight: 2, opacity: 1 })]); lines();
-}).catch(() => { });
-map.on("zoomend", lines);
 // A row of buttons of which one is chosen
 function choice(id, options, key, then) {
   const paint = () => [...$(id).children].forEach((b, i) => b.setAttribute("aria-pressed", options[i][0] === set[key]));
   $(id).replaceChildren(...options.map(([value, textContent]) => el("button", { textContent, onclick() { if (set[key] === value) return; set[key] = value; paint(); keep(); then() } }))); paint();
 }
 const newRadar = () => { radarKey(); times = []; area = null; radarTimes() };
-choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base);
 choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", () => { radarKey(); recentKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) });
 choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
@@ -328,7 +311,7 @@ map.on("locationerror", () => { trouble("place", "Your location is not available
 
 let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawStations(); drawLightning(); drawFronts(); if (live("recent")) drawRecent() }, 350) };
 map.on("moveend resize", moved);
-base(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
+radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
 // New data, only while someone is looking
 let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
