@@ -28,9 +28,17 @@ const any = W.anyWarnings({ box: [-12050000, 4550000, -11050000, 5550000] }).map
 same(any[0].get("geometry"), "-11950000,4650000,-11150000,5450000"); const [w, s, e, n] = any[1].get("bbox").split(",").map(Number); assert(Math.abs(w + 107.348) < .01 && Math.abs(s - 38.49) < .1 && e > w && n > s && n < 45);
 // Radar shades: the type gives the hue, the other picture the strength; without it the service's own level counts
 const px = (...c) => new Uint8ClampedArray(c.flatMap(h => h ? [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16)).concat(255) : [0, 0, 0, 0])), first = px("#7fe0ec", "#80e0ea", "#7fe0ec", null, "#00cc00");
-W.shade(first, px("#99ccff", "#ffff00", null, "#ff0000", "#660099"));
-same([...first], [...W.SHADES.snow[0], 255, ...W.SHADES.snow[6], 255, ...W.SHADES.snow[0], 255, 0, 0, 0, 0, ...W.SHADES.rain[13], 255]);
-const alone = px("#0000e1", "#ffc107"); W.shade(alone, null); same([...alone], [...W.SHADES.snow[10], 255, ...W.SHADES.hail[0], 255]);
+const drawn = W.shade(first, px("#99ccff", "#ffff00", null, "#ff0000", "#660099"), 5, 1, 5, 1, false);   // as many pixels as squares: each keeps its own value
+same([...drawn], [...W.SHADES.snow[0], 255, ...W.SHADES.snow[6], 255, ...W.SHADES.snow[0], 255, 0, 0, 0, 0, ...W.SHADES.rain[13], 255].map(Math.round));
+same([...W.shade(px("#0000e1", "#ffc107"), null, 2, 1, 2, 1, false)], [...W.SHADES.snow[10], 255, ...W.SHADES.hail[0], 255].map(Math.round));
+{ // Drawn larger: a small strong cell keeps its peak and gets a weaker rim; rain beside snow never gives a third color family; an empty map stays empty
+  const w = 7, wide = 70, t = px(...Array.from({ length: 49 }, (_, i) => i === 24 ? "#008000" : null)), f = px(...Array.from({ length: 49 }, (_, i) => i === 24 ? "#ff0000" : null)), big = W.shade(t, f, w, w, wide, wide), at = (x, y) => [...big.slice((y * wide + x) * 4, (y * wide + x) * 4 + 4)];
+  const far = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); assert(far(at(35, 35), W.SHADES.rain[10]) < 12, String(at(35, 35))); assert(at(35, 26)[3] > 0 && far(at(35, 26), W.SHADES.rain[10]) > 60); same(at(3, 3), [0, 0, 0, 0]);
+  const two = W.shade(px("#008000", "#0000e1"), px("#006600", "#006600"), 2, 1, 40, 4); for (let i = 0; i < two.length; i += 4) assert(Math.min(far(two.slice(i, i + 3), W.SHADES.rain[5]), far(two.slice(i, i + 3), W.SHADES.snow[5])) < 14);
+  same([...W.shade(px("#00cc00", "#7fe0ec", "#00cc00"), px("#ff0000", "#ff0000", "#ff0000"), 3, 1, 3, 1, false, px("#00ff66", "#00ff66", null))], [...W.SHADES.rain[2], 255, ...W.SHADES.snow[10], 255, ...W.SHADES.rain[0], 255].map(Math.round));   // rain by the rain rate, snow by the snow rate
+  assert(W.shade(px(null, null), null, 2, 1, 9, 9).every(v => v === 0)); assert(W.shade(null, px("#ff0000"), 1, 1, 2, 2)[0] === 255);
+  same(W.squares({ box: [0, 0, 100000, 50000], size: [900, 700] }), [100, 50]); same(W.squares({ box: [0, 0, 9e6, 5e6], size: [900, 700] }), [900, 700]);
+  const field = new Uint8ClampedArray(100 * 100 * 4); field.set([255, 255, 204, 255], (10 * 100 + 10) * 4); field.set([255, 0, 255, 255], (80 * 100 + 80) * 4); same(W.bolts(field, 100, 100).map(b => [b.n, b.x, b.y]), [[11, 80, 80], [1, 10, 10]]); }
 for (const k of ["rain", "mix", "snow", "freezing"]) assert(new Set(W.SHADES[k].map(String)).size === 14);
 // Recent rain, snow and hail
 same(W.readTimes('<Dimension name="time">2026-12-20T12:00:00Z/2026-12-21T12:00:00Z/PT24H</Dimension>').length, 2);
@@ -40,4 +48,30 @@ assert(W.newestHail("<Key>a/1.grib2.gz</Key><Key>a/2.grib2.gz</Key>").endsWith("
 const [box] = W.hailBoxes([[30, 0, 0, 90, 60]], { box: [0, 0, 20037508.34, 20037508.34], size: [1000, 1000] }); assert(Math.abs(box[1]) < .01 && Math.abs(box[3] - 500) < .01 && Math.abs(box[2] + box[4] - 1000) < .01);
 // Units and wind directions
 same([W.units(true).temp(14), W.units(false).temp(-3.6), W.units(true).wind(10), W.units(false).wind(10)], ["-10°", "-4°", 19, 12]); same([0, 359, 45, 200].map(W.compass), ["N", "N", "NE", "SSW"]);
+// ---- Forecast
+(0, eval)(fs.readFileSync(path.join(__dirname, "../forecast.js"), "utf8")); const F = forecast, H = F.HOUR, near = (a, b, d) => assert(Math.abs(a - b) <= d, `${a} is not near ${b}`);
+// Places on the blend's two maps, checked against GDAL
+const CONUS = { cols: 2345, rows: 1597, step: [2539.703, 2539.703], tie: [0, 0, 0, -3272421.46, 3790842.11] }, ALASKA = { cols: 1649, rows: 1105, step: [2976.56, 2976.56], tie: [0, 0, 0, -2620872.33, -1522470.84] };
+const place = (area, grid, lat, lon) => { const p = F.places(area, grid, { cols: 1, rows: 1, lons: [lon], lats: [lat] }); return [Math.round(p.y[0]), Math.round(p.x[0])] };
+same(place("conus", CONUS, 39.64, -105.87), [829, 909]); same(place("conus", CONUS, 51.18, -115.57), [253, 655]); same(place("conus", CONUS, 39.64, -465.87), [829, 909]); same(place("alaska", ALASKA, 61.2, -149.5), [513, 889]); same(place("alaska", ALASKA, 58.3, -134.4), [580, 1185]);
+assert(!F.places("conus", CONUS, { cols: 1, rows: 1, lons: [-120], lats: [65] }).any); assert(!F.places("alaska", ALASKA, { cols: 1, rows: 1, lons: [30], lats: [-65] }).any);
+// Packed numbers: the example of the TIFF specification, and a cut file
+same([...F.lzw(Uint8Array.from([0x80, 0x01, 0xe0, 0x40, 0x80, 0x44, 0x08, 0x0c, 0x06, 0x80, 0x80]), 15)].slice(0, 1), [7]); assert.throws(() => F.lzw(Uint8Array.from([0x80, 0x01]), 50));
+// Steps: every hour to 36 hours after the run, then every 6; what a step covers changes with them
+const run = Date.parse("2026-12-22T00:00:00Z"), steps = F.steps(run, run + 7.2 * H); same([steps[0], steps[28], steps[29], steps.at(-1)].map(t => (t - run) / H), [8, 36, 42, 264]); same([F.span(run, run + 36 * H), F.span(run, run + 42 * H)], [1, 6]); same(F.steps(run, run + 40 * H).slice(0, 2).map(t => (t - run) / H), [42, 48]);
+same([...F.fileTimes("<Key>blendv5.1/conus/2026/12/22/0000/temp/blendv5.1_conus_temp_2026-12-22T00:00_2026-12-22T01:00.tif</Key><Key>x/readme.txt</Key>").keys()], [run + H]); same(F.versions("<Prefix>blendv4.3/</Prefix><Prefix>blendv5.1/</Prefix><Key>index.html</Key>"), ["blendv5.1/", "blendv4.3/"]);
+// Rain, mix, snow, freezing rain
+same([F.kindOf(.1, 0, 0, 45), F.kindOf(.1, .3, 0, 34), F.kindOf(.1, 1, 0, 33), F.kindOf(.02, 0, 0, 32), F.kindOf(.2, 0, .1, 30)], [0, 1, 2, 2, 3]);
+// Along the edge the two sources change gradually; beyond it only the other one counts
+const edge = Float32Array.from([1, .5, 0]), blend = { edge, values: [Float32Array.from([10, 10, NaN])] }; same([...F.join("temp", [blend], [Float32Array.from([20, 20, 20])], 3)[0]], [10, 15, 20]); same([...F.join("temp", [blend], null, 3)[0]], [10, 10, NaN]);
+// Outlooks: with and without words and hours
+const square = { type: "Polygon", coordinates: [[[-100, 30], [-90, 30], [-90, 40], [-100, 40], [-100, 30]]] }, shape = (properties, day, kind = "storms") => F.readOutlook({ features: [{ geometry: square, properties }] }, day, kind);
+const one = shape({ dn: 4, label: "SLGT", label2: "Slight Risk", fill: "#fff", stroke: "#000", valid: "202612221200", expire: "202612231200" }, 1); same([one[0].title, W.iso(one[0].from), W.iso(one[0].until)], ["Slight risk of severe storms", "2026-12-22T12:00:00Z", "2026-12-23T12:00:00Z"]);
+const far = shape({ dn: 15, idp_source: "day5otlk_20261221_2130_prob" }, 5); same([far[0].title, W.iso(far[0].from)], ["15% chance of severe storms", "2026-12-25T12:00:00Z"]); same(shape({ dn: 0, idp_source: "day5otlk_20261221_2130_prob" }, 5), []); same(shape({ dn: 5, label: "0.05", valid: "202612221200", expire: "202612231200" }, 1, "hail")[0].title, "5% chance of hail"); assert.throws(() => F.readOutlook({ error: {} }, 5, "storms"));
+assert(F.outlookAt(one, 35, -95)); same(F.outlookAt(one, 45, -95), null);
+// A spot: the blend first, then the other model; sums and the reach of the storm chance
+const time = Array.from({ length: 48 }, (_, i) => run / 1000 + i * 3600), both = (k, a, b) => ({ [k + "_ncep_nbm_conus"]: time.map((_, i) => i < 24 ? a : null), [k + "_best_match"]: time.map(() => b) });
+const spot = F.readSpot({ elevation: 3000, hourly: { time, ...both("temperature_2m", 20, 40), ...both("precipitation", 1, 2), ...both("snowfall", 1, 0), ...both("weather_code", 73, 61), ...both("wind_speed_10m", 5, 6), ...both("wind_gusts_10m", 9, 9), ...both("wind_direction_10m", 270, 270), ...both("thunderstorm_probability", 7, null) } }, run);
+same([spot.hours.length, spot.hours[0].kind, spot.hours[30].kind, spot.hours[30].temp], [48, 2, 0, 40]); const sum = F.total(spot.hours, 24), two = F.total(spot.hours, 48); same([sum.snow, sum.rain, sum.storm], [24, 0, 7]); same([two.rain, two.storm], [48, null]);
+const cold = F.readSpot({ hourly: { time: time.slice(0, 1), temperature_2m_best_match: [15], precipitation_best_match: [.3], snowfall_best_match: [0], weather_code_best_match: [71] } }, run).hours[0]; same([cold.kind, +cold.snow.toFixed(2)], [2, .21]);   // a trace in the cold is snow
 console.log("ok");

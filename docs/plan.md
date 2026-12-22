@@ -1,6 +1,6 @@
 # High Route: plan
 
-Agreed in December 2026. Stage 1 built, with the sources below; stages 2 to 4 not yet.
+Agreed in December 2026. Stages 1 and 2 built, with the sources below; stages 3 and 4 not yet.
 
 ## Decisions
 
@@ -74,23 +74,37 @@ The page reads every service directly; there is no server or scheduled job of ou
 
 | Part | Source | Notes |
 |---|---|---|
-| Radar loop, by type or rate | ECCC GeoMet, North American composite (`Radar_1km_SfcPrecipType`, `RADAR_1KM_RRAI`; the 14 shades of each type come from `RADAR_1KM_RSNO`) | US and Canada in one; every 6 minutes, 3 hours back; 11 pictures per loop. Areas without radar are shaded |
+| Radar loop, by type or rate | ECCC GeoMet, North American composite (`Radar_1km_SfcPrecipType`, `RADAR_1KM_RRAI`; the shades come from `RADAR_1KM_RRAI` for rain and `RADAR_1KM_RSNO` for the rest; the page smooths the 1 km squares) | US and Canada in one; every 6 minutes, 3 hours back; 11 pictures per loop. Areas without radar are shaded |
 | Warning areas | NOAA `watch_warn_adv` map service; ECCC `Current-Alerts` (marked experimental by ECCC) | Each country's own colors. NOAA's sometimes takes over 7 seconds: the page says it is loading |
 | Warning texts | api.weather.gov and api.weather.gc.ca, at the point tapped | If one country fails, the popup says so |
 | Stations | Iowa Environmental Mesonet, per state or province | Airports from zoom 6, road stations from 7, remote (mountain, river) from 8. Public domain, credit appreciated. NOAA's own station map service was tried and left out: it had no Colorado stations |
-| Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes |
+| Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes: drawn by the page as a glow with bolts |
 
 | Recent rain | ECCC precipitation analysis: HRDPA 2.5 km where it covers the whole view, RDPA 10 km elsewhere | 6 or 24 hours, with melted snow; US and Canada. NOAA's MRMS rainfall was left out: radar only, which misses much in mountains |
 | Recent snow | Snow Stake's published squares (`past-1day` to `past-3day`) | 24, 48 or 72 hours |
 | Recent hail | NOAA MRMS `MESH_Max_60min` and `MESH_Max_1440min`, public files on AWS, read by the page | Lower 48 states. Estimated from radar: high peaks can show false hail |
 | State and province lines | Natural Earth 1:10m (`borders.json`, made by `tests/borders.py`) | Terrain map only, below zoom 10 |
 
+### Stage 2 as built (sources checked December 22, 2026)
+
+Also without a server or storage: NOAA publishes its blend as GeoTIFFs in small tiles, of which the page reads those in view.
+
+| Part | Source | Notes |
+|---|---|---|
+| Rain and snow, wind, temperature, thunderstorm chance | NOAA National Blend of Models, 2.5 km (`noaa-nbm-pds` on AWS: lower 48 with Canada to about 54° north, and Alaska) | Runs of 0, 6, 12 and 18 UTC, used once complete (about 1.5 hours later). Hourly to 36 hours after the run, then every 6 hours to 11 days; thunderstorms to 8 days |
+| The same, farther north | ECCC GeoMet as plain numbers (WCS): RDPS 10 km to 84 hours, then GDPS 15 km to 10 days | Blended over the last 40 cells (100 km) inside the edge of NOAA's grid. Thunderstorms to 6 days |
+| Rain or snow | Snowfall, ice and temperature of the same blend | Its amounts of snow are rounded, so small ones go by temperature. Checked against the blend's own chances of rain and snow |
+| Hail and storm outlooks | Storm Prediction Center, NOAA map service | Hail days 1 and 2; day 3 is any severe storm; storms days 1 to 8. Lower 48 only |
+| Spot forecast | Open-Meteo (CC BY 4.0; free for sites without ads or subscriptions, 10,000 calls a day for each visitor's address) | The blend to 11 days in its area, other models after and elsewhere. It receives the coordinates tapped |
+
+Differences from the plan above: the map reaches 11 days, not 15 (the spot forecast reaches 15); R2 storage was not needed.
+
 Left for later: avalanche forecasts, roads and names over the satellite pictures, and the Android app.
 
 ## Storage and servers
 
 - Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
-- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: decide at stage 2.
+- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: stage 2 did not need it.
 
 ## Avalanche hazard on routes
 

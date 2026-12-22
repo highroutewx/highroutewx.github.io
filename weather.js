@@ -9,20 +9,71 @@
   // The type picture has only 1 to 3 shades of each type. The snow rate from the same radars has 14 levels, and serves as the strength of every type
   const strength = (view, time) => wms(GEOMET, "RADAR_1KM_RSNO", view, { styles: "Radar-Snow_Dis-14colors", time });
   const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), LEVELS = 14;
-  const SHADES = Object.fromEntries(Object.entries({ rain: ["#cdfac6", "#5fe05f", "#00b400", "#007a00", "#004a00"], mix: ["#f3daf5", "#d58be0", "#b04cc2", "#84189a", "#540868"], snow: ["#d3f6fa", "#7fd6f4", "#3f9df2", "#1f50ea", "#1c0fa8"], freezing: ["#ffe0dd", "#ffa79f", "#ff5a4c", "#e81505", "#980000"], hail: ["#ffc107"] })
+  const SHADES = Object.fromEntries(Object.entries({ mix: ["#ffdcee", "#ffabd3", "#f774b4", "#d64592", "#a02068"], snow: ["#d3f6fa", "#7fd6f4", "#3f9df2", "#1f50ea", "#1c0fa8"], freezing: ["#f6e3cf", "#e2bb93", "#c48d5e", "#985f34", "#65391a"], hail: ["#ffc107"] })
     .map(([k, stops]) => { const s = stops.map(rgb); return [k, Array.from({ length: LEVELS }, (_, i) => { const at = (i / (LEVELS - 1)) ** .7 * (s.length - 1), n = Math.min(Math.floor(at), Math.max(0, s.length - 2)), f = s.length > 1 ? at - n : 0; return s[n].map((v, c) => Math.round(v + ((s[n + 1] ?? s[n])[c] - v) * f)) })] }));
   // The colors of the type picture: [color, type, level where the other picture has none]
-  const TYPES = [["#7fe0ec", "snow", 0], ["#47a5f1", "snow", 6], ["#0000e1", "snow", 10], ["#e1bee7", "mix", 0], ["#c46dd3", "mix", 6], ["#9b26ad", "mix", 10], ["#9bfe9b", "rain", 0], ["#00cc00", "rain", 6], ["#008000", "rain", 10], ["#ffc107", "hail", 0], ["#ffccc9", "freezing", 0], ["#ff2010", "freezing", 7]].map(([c, ...t]) => [rgb(c), ...t]);
+  // Rain as on most radar maps: green, yellow, orange, red, purple. One color for each strength, from 0.1 to 200 mm an hour
+  SHADES.rain = ["#a5ee9c", "#4fd34f", "#16ac2c", "#0b8420", "#f4ee3c", "#ffd21f", "#ffae19", "#ff8417", "#ff5418", "#ee2020", "#bd0f22", "#c2188f", "#9a28cf", "#6d1fb0"].map(rgb);
+  const TYPES = [["#7fe0ec", "snow", 0], ["#47a5f1", "snow", 6], ["#0000e1", "snow", 10], ["#e1bee7", "mix", 0], ["#c46dd3", "mix", 6], ["#9b26ad", "mix", 10], ["#9bfe9b", "rain", 0], ["#00cc00", "rain", 3], ["#008000", "rain", 6], ["#ffc107", "hail", 0], ["#ffccc9", "freezing", 0], ["#ff2010", "freezing", 7]].map(([c, ...t]) => [rgb(c), ...t]);
   const STRENGTHS = ["#99ccff", "#0099ff", "#00ff66", "#00cc00", "#009900", "#006600", "#ffff00", "#ffcc00", "#ff9900", "#ff6600", "#ff0000", "#ff0099", "#9933cc", "#660099"].map((c, i) => [rgb(c), i]);
   function nearest(list) { const known = new Map(); return (r, g, b) => { const key = r << 16 | g << 8 | b; let got = known.get(key); if (!got) { let best = Infinity; for (const x of list) { const [[R, G, B]] = x, d = (R - r) ** 2 + (G - g) ** 2 + (B - b) ** 2; if (d < best) { best = d; got = x } } known.set(key, got) } return got } }
   const typeOf = nearest(TYPES), strengthOf = nearest(STRENGTHS);
   // Recolors the pixels of a type picture (red, green, blue, opacity) with those of the strength picture, or null
-  function shade(type, strong) {
-    for (let i = 0; i < type.length; i += 4) {
-      if (!type[i + 3]) continue;
-      const [, kind, level] = typeOf(type[i], type[i + 1], type[i + 2]), c = SHADES[kind][strong?.[i + 3] ? strengthOf(strong[i], strong[i + 1], strong[i + 2])[1] : level];
-      type[i] = c[0]; type[i + 1] = c[1]; type[i + 2] = c[2];
+  // The radar as an even picture: strength between the radar's squares is worked out on a curve through each square's own value, so
+  // small strong cells keep their peak. The kind (rain, snow…) is never mixed: each point takes the one that weighs most around it.
+  // type and strong are small pictures (one pixel for each square); without type the colors are those of the rate.
+  // strong is the snow rate; pour, the rain rate, counts for rain, for which the snow rate is far too high
+  const RATE = STRENGTHS.map(([c]) => c), NAMES = Object.keys(SHADES), ICY = NAMES.indexOf("hail");
+  function curve(from, to) {   // for each new pixel: the four old ones around it and their weights
+    const at = new Int32Array(to * 4), by = new Float32Array(to * 4);
+    for (let i = 0; i < to; i++) { const x = (i + .5) / to * from - .5, n = Math.floor(x), f = x - n; [(-f + 2 * f * f - f ** 3) / 2, (2 - 5 * f * f + 3 * f ** 3) / 2, (f + 4 * f * f - 3 * f ** 3) / 2, (f ** 3 - f * f) / 2].forEach((v, k) => { at[i * 4 + k] = Math.min(from - 1, Math.max(0, n - 1 + k)); by[i * 4 + k] = v }) }
+    return { at, by };
+  }
+  // Small jumps from square to square are noise and are evened out; a square that stands well above its surroundings stays. None disappears
+  function soften(force, w, h) {
+    const part = new Float32Array(w * h), out = new Float32Array(w * h), by = [1 / 16, 4 / 16, 6 / 16, 4 / 16, 1 / 16], hold = (v, most) => Math.min(most, Math.max(0, v));
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let v = 0; for (let k = -2; k < 3; k++) v += force[y * w + hold(x + k, w - 1)] * by[k + 2]; part[y * w + x] = v }
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const i = y * w + x, own = force[i]; let v = 0; for (let k = -2; k < 3; k++) v += part[hold(y + k, h - 1) * w + x] * by[k + 2];
+      if (own) { const keep = Math.min(1, Math.max(0, (own - v - 1.5) / 2)); v = Math.max(.6, v + (own - v) * keep) } out[i] = v;
     }
+    return out;
+  }
+  function shade(type, strong, w, h, wide, high, even = true, pour = null) {
+    let force = new Float32Array(w * h); const kind = new Uint8Array(w * h), out = new Uint8ClampedArray(wide * high * 4);
+    for (let i = 0; i < w * h; i++) {
+      const p = i * 4, main = type ?? strong; if (!main[p + 3]) continue; const [, name, level] = type ? typeOf(type[p], type[p + 1], type[p + 2]) : [];
+      kind[i] = type ? NAMES.indexOf(name) : 0; force[i] = 1 + (type && kind[i] === ICY ? 7 : type && pour && name === "rain" ? (pour[p + 3] ? strengthOf(pour[p], pour[p + 1], pour[p + 2])[1] : 0) : strong?.[p + 3] ? strengthOf(strong[p], strong[p + 1], strong[p + 2])[1] : level ?? 0);
+    }
+    const wet = force; if (even) force = soften(force, w, h);
+    const X = curve(w, wide), Y = curve(h, high), rows = new Float32Array(wide * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < wide; x++) { let v = 0; for (let k = 0; k < 4; k++) v += force[y * w + X.at[x * 4 + k]] * X.by[x * 4 + k]; rows[y * wide + x] = v }
+    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
+      let v = 0; for (let k = 0; k < 4; k++) v += rows[Y.at[y * 4 + k] * wide + x] * Y.by[y * 4 + k]; if (v < .35) continue;
+      const a = X.at[x * 4 + 1], b = X.at[x * 4 + 2], c = Y.at[y * 4 + 1] * w, d = Y.at[y * 4 + 2] * w, fx = X.by[x * 4 + 1] >= X.by[x * 4 + 2] ? 1 : 0, fy = Y.by[y * 4 + 1] >= Y.by[y * 4 + 2] ? 1 : 0;
+      const near = [[c, a, (1 + 2 * fx) * (1 + 2 * fy)], [c, b, (3 - 2 * fx) * (1 + 2 * fy)], [d, a, (1 + 2 * fx) * (3 - 2 * fy)], [d, b, (3 - 2 * fx) * (3 - 2 * fy)]]; let best = -1, most = 0;
+      for (const [r, q, weight] of near) if (wet[r + q]) { let sum = 0; for (const [r2, q2, w2] of near) if (wet[r2 + q2] && kind[r2 + q2] === kind[r + q]) sum += w2; if (sum > most) { most = sum; best = kind[r + q] } }
+      if (best < 0) {   // just outside the squares: the kind of the closest one
+        const sx = Math.round((x + .5) / wide * w - .5), sy = Math.round((y + .5) / high * h - .5); let close = 99;
+        for (let q = -2; q < 3; q++) for (let z = -2; z < 3; z++) { const cx = sx + z, cy = sy + q; if (cx >= 0 && cy >= 0 && cx < w && cy < h && wet[cy * w + cx] && z * z + q * q < close) { close = z * z + q * q; best = kind[cy * w + cx] } }
+        if (best < 0) continue;
+      }
+      const o = (y * wide + x) * 4, color = type ? tint(SHADES[NAMES[best]], v - 1) : RATE[Math.min(13, Math.max(0, Math.round(v - 1)))];
+      out[o] = color[0]; out[o + 1] = color[1]; out[o + 2] = color[2]; out[o + 3] = Math.min(1, (v - .35) / .3) * 255;
+    }
+    return out;
+  }
+  const tint = (shades, at) => { const v = Math.min(13, Math.max(0, at)), n = Math.min(12, Math.floor(v)), f = v - n; return shades[n].map((c, k) => c + (shades[n + 1][k] - c) * f) };
+  // How many radar squares (1 km on the ground) the view holds: no more pixels than that are asked for
+  const squares = ({ box: [w, s, e, n], size }) => { const one = 1000 * Math.cosh((s + n) / 2 / 6378137); return [Math.min(size[0], Math.max(4, Math.round((e - w) / one))), Math.min(size[1], Math.max(4, Math.round((n - s) / one)))] };
+
+  // Lightning: how many strikes, from 1 (few) to 16, and where to put the bolts: the strongest point of each patch, not too close together
+  const STRIKES = nearest(["#ffffcc", "#ffec78", "#ffff00", "#ffd600", "#ffa400", "#ff7800", "#ff4500", "#ff0000", "#bc0025", "#cc0066", "#ff00ff", "#800080", "#4000c0", "#0000ff", "#00c7ff", "#00a264"].map((c, i) => [rgb(c), i + 1]));
+  function bolts(data, w, h, apart = 30) {
+    const spots = new Map();
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = (y * w + x) * 4; if (!data[p + 3]) continue; const n = STRIKES(data[p], data[p + 1], data[p + 2])[1], key = Math.floor(y / apart) * 1e4 + Math.floor(x / apart), had = spots.get(key); if (!had || n > had.n) spots.set(key, { n, x, y, many: 1, sx: x, sy: y }); else if (n === had.n) { had.many++; had.sx += x; had.sy += y } }
+    const kept = []; for (const s of [...spots.values()].map(({ n, many, sx, sy }) => ({ n, x: sx / many, y: sy / many })).sort((a, b) => b.n - a.n)) if (kept.every(k => Math.hypot(k.x - s.x, k.y - s.y) >= apart * .8)) kept.push(s);
+    return kept;
   }
   const uncovered = (kind, view, time) => wms(GEOMET, RADAR[kind].cover, view, { styles: "Radar-Coverage_Inv-LightGray", time });
   const lightning = (view, time) => wms(LIGHTNING, "ldn_lightning_strike_density", view, { time });
@@ -198,5 +249,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { radar, strength, shade, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

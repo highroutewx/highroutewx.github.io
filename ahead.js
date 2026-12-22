@@ -1,0 +1,165 @@
+// The forecast on the map, and the forecast for one spot. The numbers come from forecast.js
+"use strict";
+(() => {
+const FC = forecast, HOURS = FC.HOUR, CELL = 2;
+["ahead", "outlook", "arrows"].forEach((p, i) => { map.createPane(p).style.cssText = `z-index:${300 + i * 12};pointer-events:none` });
+
+// ---- Which run of the blend, and what it holds
+const opened = new Map(), partOf = async (url, from, to) => { const r = await fetch(url, { headers: { Range: `bytes=${from}-${to}` }, signal: AbortSignal.timeout(30000) }); if (r.status !== 206) throw Error(r.status); return r.arrayBuffer() };
+function fileAt(url) { let f = opened.get(url); if (!f) f = FC.open(url, partOf); opened.delete(url); opened.set(url, f); if (opened.size > 60) opened.delete(opened.keys().next().value); return f }
+const listing = (version, area, run, what) => hold(`nbm ${version}${area}${run}${what}`, async () => FC.fileTimes(await fetched(FC.list(FC.folder(version, area, run, what)), "text")));
+const newest = () => hold("nbm run", async () => {
+  const all = FC.versions(await fetched("https://noaa-nbm-pds.s3.amazonaws.com/?list-type=2&delimiter=/", "text")).slice(0, 2);
+  for (const run of FC.runsBefore(Date.now())) for (const version of all) {
+    const [snow, temp] = await Promise.all([listing(version, "conus", run, "snowamt06"), listing(version, "conus", run, "temp")]); if (snow.size > 40 && temp.size > 100) return { run, version };
+  }
+  throw Error("no run");
+});
+async function blended(area, kind, t, cells, { run, version }) {
+  const h = FC.span(run, t), files = await Promise.all(FC.PARTS[kind](h).map(async what => (await listing(version, area, run, what)).get(t)));
+  if (files.some(f => !f)) return null;   // past the end of this forecast
+  const open = files.map(fileAt), grid = await open[0].header(), p = FC.places(area, grid, cells); if (!p.any) return null;
+  const got = await Promise.all(open.map((f, i) => FC.sample(f, p, kind === "wind" && i === 1))); return { values: FC.readBlend[kind](got, h), edge: p.edge, all: p.all };
+}
+const spans = layer => hold("times " + layer, async () => new Set(W.readTimes(await fetched(W.layerTimes(layer), "text"))));
+async function canadian(kind, t, v, cells, h) {
+  for (const layers of FC.CANADA[kind](h)) {
+    if (!(await spans(layers[0])).has(t)) continue;
+    return FC.readCanada[kind](await Promise.all(layers.map(async l => FC.whole(await fetched(FC.coverage(l, v, cells, t), "arrayBuffer")))), cells, h);
+  }
+  return null;
+}
+
+// ---- The map for one time
+let hoursAhead = [], step = 0, turnAhead = 0, shownAhead = [], runs = null, playAhead = 0, shapesOn = null; const ahead = () => set.mode === "forecast", drawn = new Map();
+const KIND_NAME = { rain: "Rain and snow", wind: "Wind", temp: "Temperature", storm: "Thunderstorms", storms: "Storm outlook", hail: "Hail outlook" }, vector = () => !!FC.OUTLOOKS[set.ahead];
+async function numbers(kind, t, v, cells) {
+  const h = FC.span(runs.run, t), boxes = Object.entries(FC.AREAS).filter(([, { box }]) => v.bounds.getWest() < box[2] && v.bounds.getEast() > box[0] && v.bounds.getSouth() < box[3] && v.bounds.getNorth() > box[1]);
+  const tries = await Promise.allSettled(boxes.map(([area]) => blended(area, kind, t, cells, runs))), blends = tries.flatMap(r => r.value ?? []); let failed = tries.some(r => r.status === "rejected"), other = null;
+  if (!blends.some(b => b.all)) try { other = await canadian(kind, t, v, cells, h) } catch { failed = true }
+  const values = FC.join(kind, blends, other, cells.cols * cells.rows); return { values, failed, h, none: !blends.length && !other };
+}
+function arrows(x, cells, [speed, from], size) {   // pointing where the wind blows to
+  const gap = 54;
+  for (let py = gap / 2; py < size[1]; py += gap) for (let px = gap / 2; px < size[0]; px += gap) {
+    const i = Math.min(cells.rows - 1, Math.floor(py / size[1] * cells.rows)) * cells.cols + Math.min(cells.cols - 1, Math.floor(px / size[0] * cells.cols)), mph = speed[i] * 1.15078; if (!(mph >= 3) || from[i] !== from[i]) continue;
+    const l = Math.min(15, 7 + mph / 5); x.save(); x.translate(px, py); x.rotate((from[i] + 180) * Math.PI / 180); x.beginPath(); x.moveTo(0, l); x.lineTo(0, -l); x.moveTo(-5, -l + 6); x.lineTo(0, -l); x.lineTo(5, -l + 6); x.lineCap = x.lineJoin = "round"; x.strokeStyle = "#04130c"; x.lineWidth = 4; x.stroke(); x.strokeStyle = "#fff"; x.lineWidth = 1.8; x.stroke(); x.restore();
+  }
+}
+const url = c => new Promise(r => c.toBlob(b => r(URL.createObjectURL(b)))), canvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
+function frame(kind, t, v) {   // kept for the view, so that going back and playing again are quick
+  const key = [kind, t, v.box.map(Math.round), runs.run].join(); if (drawn.has(key)) return drawn.get(key);
+  const made = (async () => {
+    const cells = FC.cellsOf(v, CELL), got = await numbers(kind, t, v, cells), small = canvas(cells.cols, cells.rows), x = small.getContext("2d"), image = x.createImageData(cells.cols, cells.rows);
+    FC.paint(kind, got.values, image.data, W.SHADES, got.h); x.putImageData(image, 0, 0); let over = null;
+    if (kind === "wind") { over = canvas(...v.size); arrows(over.getContext("2d"), cells, got.values, v.size) }
+    if (got.failed) drawn.delete(key); return { ...got, small, over };
+  })(); made.catch(() => drawn.delete(key)); drawn.set(key, made); if (drawn.size > 40) drawn.delete(drawn.keys().next().value); return made;
+}
+const when = t => new Date(t).toLocaleString([], { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" });
+function timeLabel() {
+  const t = hoursAhead[step]; if (!t) return; const h = Math.round((t - Date.now()) / HOURS), away = h < 1 ? "now" : h < 48 ? `in ${h} h` : `in ${Math.round(h / 24)} days`, long = !vector() && ["rain", "storm"].includes(set.ahead) && FC.span(runs.run, t) === 6;
+  $("ahtime").replaceChildren(when(t), el("small", { textContent: long ? `${away}, 6 h to this time` : away })); $("ahslide").value = step; $("ahslide").setAttribute("aria-valuetext", `${when(t)}, ${away}`);
+}
+function clearAhead() { shownAhead.forEach(p => p.remove()); shownAhead = [] }
+async function drawAhead() {
+  const mine = ++turnAhead, kind = set.ahead, t = hoursAhead[step]; if (!ahead() || !t) return; timeLabel();
+  if (vector()) { clearAhead(); return drawOutlook(mine, kind, t) } shapesOn?.remove(); shapesOn = null; $("ahnote").textContent = "";
+  const v = view(), wait = setTimeout(() => { if (mine === turnAhead) trouble("ahead", "Loading forecast…") }, 900);
+  try {
+    const got = await frame(kind, t, v); if (mine !== turnAhead) return;
+    const next = [picture(await url(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7 }[kind])]; if (got.over) next.push(picture(await url(got.over), v, "arrows", 1));
+    await Promise.all(next.map(p => p.ready)); if (mine !== turnAhead) { next.forEach(p => p.remove()); return }
+    clearAhead(); shownAhead = next; next.forEach(p => p.setOpacity(p.wanted));
+    trouble("ahead", got.failed ? "Some of the forecast could not be loaded." : ""); if (got.none && !got.failed) $("ahnote").textContent = kind === "storm" ? "The thunderstorm forecast covers about 8 days." : "No forecast here for this time.";
+  } catch { if (mine === turnAhead) { clearAhead(); trouble("ahead", "The forecast could not be loaded.") } } finally { clearTimeout(wait) }
+}
+// The outlooks hold for a day each, from 12 to 12 UTC. Where two cover the same time, the later issue (the lower day) counts
+const outlooks = kind => hold("outlook " + kind, async () => {   // a day that fails is named, and does not take the others with it
+  const got = await Promise.allSettled(FC.OUTLOOKS[kind].map(async ([day, layer]) => FC.readOutlook(await fetched(FC.outlook(layer)), day, kind))), missing = got.flatMap((g, i) => g.status === "rejected" ? [FC.OUTLOOKS[kind][i][0]] : []);
+  if (missing.length === got.length) throw Error("outlook"); if (missing.length) setTimeout(() => held.delete("outlook " + kind), 30e3); return Object.assign(got.flatMap(g => g.value ?? []), { missing });
+});
+const current = (shapes, t) => { const on = shapes.filter(s => s.from !== null && s.from <= t && t < s.until), day = Math.min(...on.map(s => s.day)); return on.filter(s => s.day === day).sort((a, b) => a.rank - b.rank) };
+async function drawOutlook(mine, kind, t) {
+  try {
+    const all = await outlooks(kind); if (mine !== turnAhead) return; const on = current(all, t), reach = kind === "hail" ? 3 : 8, days = (t - Date.now()) / HOURS / 24;
+    shapesOn?.remove(); shapesOn = L.layerGroup(on.map(s => L.geoJSON(s.geometry, { pane: "outlook", interactive: false, style: { color: s.stroke, weight: 2, fillColor: s.fill, fillOpacity: .45 } }))).addTo(map); trouble("ahead", all.missing.length ? `The outlook for day ${all.missing.join(", ")} could not be loaded.` : "");
+    $("ahnote").textContent = on.length ? (kind === "hail" && on[0].day === 3 ? "Day 3 has no separate hail outlook: this is any severe storm." : "") : all.length && all.every(s => s.day > 1 || s.from > t) && t < Math.min(...all.map(s => s.from)) ? `The next outlook starts ${when(Math.min(...all.map(s => s.from)))}.` : days > reach - 1 ? `The ${kind === "hail" ? "hail" : "storm"} outlook covers ${reach} days only.` : kind === "hail" ? "No hail areas for this time." : "No storm areas for this time."; outlookKey(on);
+  } catch { if (mine === turnAhead) { shapesOn?.remove(); shapesOn = null; trouble("ahead", "The outlook could not be loaded.") } }
+}
+function outlookKey(on) { const seen = new Map(on.map(s => [s.title, s.fill])); $("ahkey").replaceChildren(el("div", { className: "key types" }, ...[...seen].map(([title, fill]) => el("span", {}, el("u", {}, swatch(fill), swatch(fill)), title)))) }
+function aheadKey() {
+  const kind = set.ahead, metric = set.metric, bar = (list, unit) => el("div", { className: "key" }, ...list.map(([c, text]) => el("span", {}, swatch(c), String(text))), el("span", { textContent: unit }));
+  if (vector()) return $("ahkey").replaceChildren();
+  if (kind === "rain") return $("ahkey").replaceChildren(el("div", { className: "key types" }, ...[["Rain", "rain"], ["Mix", "mix"], ["Snow", "snow"], ["Freezing rain", "freezing"]].map(([name, k]) => el("span", {}, el("u", {}, ...[0, 3, 5, 8, 10, 13].map(i => swatch(`rgb(${W.SHADES[k][i]})`))), name)), el("span", { textContent: "light to heavy" })));
+  $("ahkey").replaceChildren(kind === "temp" ? bar(FC.TEMPS.map(([f, c]) => [c, metric ? Math.round((f - 32) / 1.8) : f]), metric ? "°C" : "°F") : kind === "wind" ? bar(FC.WINDS.map(([m, c]) => [c, metric ? Math.round(m * 1.609) : m]), metric ? "km/h" : "mph") : bar(FC.STORMS.map(([p, c]) => [c, p + "+"]), "% chance"));
+}
+async function startAhead() {
+  if (!ahead()) return;
+  try {
+    const next = await newest(), was = hoursAhead[step], list = FC.steps(next.run, Date.now()); if (next.run !== runs?.run) drawn.clear();
+    runs = next; hoursAhead = list; const near = list.findIndex(t => t >= was); step = was ? (near < 0 ? list.length - 1 : near) : 0; $("ahslide").max = list.length - 1;
+    const total = list.length - 1, wide = ($("ahtrack").clientWidth || 200) - 16, marks = []; let last = -1; list.forEach((t, i) => { const d = new Date(t), key = d.toDateString(); if (i && key !== last && (!marks.length || (i / total - marks.at(-1)[0]) * wide > 32)) marks.push([i / total, d.toLocaleDateString([], { weekday: "short" })]); last = key });
+    $("ahticks").replaceChildren(...marks.filter(([at]) => at < .97).map(([at, textContent]) => { const s = el("span", { textContent }); s.style.left = `calc(8px + (100% - 16px) * ${at.toFixed(4)})`; return s })); drawAhead();
+  } catch { trouble("ahead", "The forecast could not be loaded.") }
+}
+const go = i => { step = Math.min(hoursAhead.length - 1, Math.max(0, i)); drawAhead() };
+function aheadIcon() { $("ahplay").innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${playAhead ? ICON.stop : ICON.play}"/></svg>`; $("ahplay").setAttribute("aria-label", playAhead ? "Pause" : "Play") }
+function stopAhead() { clearTimeout(playAhead); playAhead = 0; aheadIcon() }
+function runAhead() {
+  playAhead = setTimeout(async () => {
+    const next = (step + 1) % hoursAhead.length; if (!vector()) { const v = view(); await Promise.race([frame(set.ahead, hoursAhead[next], v).catch(() => { }), new Promise(r => setTimeout(r, 8000))]); if (playAhead) for (const k of [2, 3]) if (hoursAhead[next + k - 1]) frame(set.ahead, hoursAhead[next + k - 1], v).catch(() => { }) }
+    if (!playAhead) return; go(next); runAhead();
+  }, step === hoursAhead.length - 1 ? 1500 : 650);
+}
+$("ahplay").onclick = () => { if (playAhead) return stopAhead(); if (!hoursAhead.length) return; runAhead(); aheadIcon() };
+$("ahback").onclick = () => { stopAhead(); go(step - 1) }; $("ahnext").onclick = () => { stopAhead(); go(step + 1) }; let sliding; $("ahslide").oninput = () => { stopAhead(); step = +$("ahslide").value; timeLabel(); clearTimeout(sliding); sliding = setTimeout(drawAhead, 120) };
+
+// ---- One spot: right click, a long press, or a tap while the forecast shows
+let asking = 0;
+const amount = (v, snow) => { const n = set.metric ? (snow ? v : v) : snow ? v / 2.54 : v / 25.4, unit = set.metric ? (snow ? " cm" : " mm") : '"'; return n < (set.metric ? .1 : .01) ? "0" : n < (snow ? 1 : set.metric ? 1 : .1) ? `<${snow || set.metric ? 1 : ".1"}${unit}` : (snow || set.metric ? Math.round(n) : n.toFixed(1)) + unit };
+const NS = "http://www.w3.org/2000/svg", svg = (tag, at = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); e.append(...kids); return e };
+function plot(hours, days, u) {   // three strips over the same hours: rain and snow, temperature, wind
+  const wide = 296, left = 30, right = 4, part = hours.filter(h => h.t <= hours[0].t + days * 24 * HOURS), from = part[0].t, to = part.at(-1).t, x = t => left + (t - from) / (to - from) * (wide - left - right), box = svg("svg", { viewBox: `0 0 ${wide} 226`, role: "img", "aria-label": `Rain and snow, temperature and wind for ${days} days` }), read = el("div", { className: "read", ariaLive: "polite" });
+  const group = days <= 2 ? 1 : days <= 7 ? 3 : 6, bars = []; for (let i = 0; i < part.length; i += group) { const some = part.slice(i, i + group), water = some.reduce((a, h) => a + h.water, 0), top = some.reduce((a, h) => h.water > a.water ? h : a); bars.push({ t: some[0].t, end: some[0].t + group * HOURS, water, snow: some.reduce((a, h) => a + h.snow, 0), kind: top.kind }) }
+  const text = (at, words, anchor = "end") => svg("text", { ...at, "text-anchor": anchor }, words), line = (y, c = "grid") => svg("line", { x1: left, x2: wide - right, y1: y, y2: y, class: c });
+  for (let d = new Date(from); d <= to; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) { if (+d === from) continue; box.append(svg("line", { x1: x(+d), x2: x(+d), y1: 14, y2: 210, class: "grid" })); if (days <= 7 || d.getDate() % 2 === 0) { const noon = +d + 12 * HOURS; if (noon < to) box.append(text({ x: x(days > 7 ? +d : noon), y: 222 }, d.toLocaleDateString([], days > 7 ? { month: "numeric", day: "numeric" } : { weekday: "short" }), "middle")) } }
+  const most = Math.max(...bars.map(b => b.water), set.metric ? 1 : 1.27), show = v => set.metric ? +v.toFixed(v < 10 ? 1 : 0) : +(v / 25.4).toFixed(2); box.append(text({ x: 0, y: 9 }, `Water per ${group} h, ${set.metric ? "mm" : "in"}`, "start"), line(62), text({ x: left - 4, y: 21 }, String(show(most))), text({ x: left - 4, y: 62 }, "0"));
+  for (const b of bars) if (b.water >= .05) { const y = 62 - b.water / most * 46, a = x(b.t), z = Math.min(x(Math.min(b.end, to)), wide - right); box.append(svg("rect", { x: a + .4, y, width: Math.max(1, z - a - .8), height: 62 - y, fill: `rgb(${W.SHADES[FC.KINDS[b.kind]][b.kind ? 5 : 2]})` })) }
+  const strip = (name, key, top, high, conv, cls) => { const all = part.filter(h => h[key] !== null).map(h => [h.t, conv(h[key])]); if (!all.length) return; let lo = Math.min(...all.map(a => a[1])), hi = Math.max(...all.map(a => a[1])); if (key === "gust") lo = 0; if (hi - lo < 5) hi = lo + 5; const y = v => top + high - (v - lo) / (hi - lo) * high; box.append(text({ x: 0, y: top - 7 }, name, "start"), line(top), line(top + high), text({ x: left - 4, y: top + 4 }, String(Math.round(hi))), text({ x: left - 4, y: top + high + 2 }, String(Math.round(lo))), svg("path", { d: all.map(([t, v], i) => `${i ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join(""), class: cls })); return y };
+  strip(`Temperature, ${u.degree}`, "temp", 88, 46, f => set.metric ? (f - 32) / 1.8 : f, "warm"); const wy = strip(`Wind and gusts, ${u.speed}`, "gust", 160, 46, k => k * (set.metric ? 1.852 : 1.15078), "gust");
+  if (wy) box.append(svg("path", { d: part.filter(h => h.wind !== null).map((h, i) => `${i ? "L" : "M"}${x(h.t).toFixed(1)} ${wy(h.wind * (set.metric ? 1.852 : 1.15078)).toFixed(1)}`).join(""), class: "wind" }));
+  const mark = svg("line", { y1: 14, y2: 210, class: "mark", visibility: "hidden" }); box.append(mark);
+  const say = h => { const b = bars.find(q => h.t >= q.t && h.t < q.end); read.textContent = `${when(h.t)}: ${u.temp(h.temp)}, ${h.wind === null ? "" : `${h.from === null ? "" : W.compass(h.from) + " "}${u.wind(h.wind)}${h.gust ? `, gusts ${u.wind(h.gust)}` : ""} ${u.speed}`}${b?.water >= .05 ? `, ${b.snow > .1 && b.kind !== 0 ? `snow ${amount(b.snow, true)}` : `${["rain", "mix", "snow", "freezing rain"][b.kind]} ${amount(b.water, false)}`} in ${group} h` : ""}` }, move = e => { const r = box.getBoundingClientRect(), t = from + ((e.clientX - r.left) / r.width * wide - left) / (wide - left - right) * (to - from), h = part.reduce((a, q) => Math.abs(q.t - t) < Math.abs(a.t - t) ? q : a); mark.setAttribute("x1", x(h.t)); mark.setAttribute("x2", x(h.t)); mark.setAttribute("visibility", "visible"); say(h) };
+  box.onpointermove = box.onpointerdown = move; read.textContent = "Touch the chart for the details of an hour."; return el("div", { className: "plot" }, box, read);
+}
+async function spotForecast(latlng) {
+  const mine = ++asking, { lat, lng } = latlng.wrap(), title = el("h2", { textContent: "Spot forecast" }), body = el("div", { className: "pop spotf" }, title, el("p", { textContent: "Loading…" })); map.closePopup(); document.body.classList.add("spotting"); const p = popup(latlng, body, .66); tap++; p.on("remove", () => { if (mine === asking) document.body.classList.remove("spotting") });
+  try {
+    const [got, storm, hail] = await Promise.all([hold(`spot ${lat.toFixed(3)} ${lng.toFixed(3)}`, async () => fetched(FC.spot(lat, lng))), outlooks("storms").catch(() => null), outlooks("hail").catch(() => null)]); if (mine !== asking) return;
+    const now = Date.now(), { height, hours } = FC.readSpot(got, now), u = W.units(set.metric), h = hours[0], day1 = hours.slice(0, 24), LONGS = [[24, "24 h"], [48, "48 h"], [72, "72 h"], [168, "7 d"], [360, "15 d"]], sums = LONGS.map(([n]) => FC.total(hours, n));
+    const row = (name, f) => el("tr", {}, el("th", { textContent: name, scope: "row" }), ...sums.map(s => el("td", { textContent: f(s) }))), table = el("table", {}, el("thead", {}, el("tr", {}, el("th"), ...LONGS.map(([, t]) => el("th", { textContent: t, scope: "col" })))), el("tbody", {}, row("Snow", s => amount(s.snow, true)), row("Rain, mix", s => amount(s.rain, false)), row("Lightning", s => s.storm === null ? "–" : Math.round(s.storm) + "%")));
+    const lines = []; for (let d = 0; d < 3; d++) { const noon = new Date(now), t = Math.max(now, noon.setHours(12, 0, 0, 0) && noon.setDate(noon.getDate() + d)), say = (list, none) => { if (!list) return "not loaded"; const on = current(list, t); return FC.outlookAt(on, lat, lng)?.title.toLowerCase() ?? none }; const a = say(storm, ""), b = say(hail, ""); if (a || b) lines.push(el("div", {}, el("b", { textContent: `${d === 0 ? "Today" : new Date(t).toLocaleDateString([], { weekday: "long" })}: ` }), [...new Set([a, b])].filter(Boolean).join(", "))) }
+    const holder = el("div"), sizes = el("div", { className: "switch", role: "group", ariaLabel: "Days in the chart" }), pick = days => { holder.replaceChildren(plot(hours, days, u)); [...sizes.children].forEach(b => b.setAttribute("aria-pressed", +b.value === days)); p.update() };
+    sizes.append(...[[2, "48 h"], [7, "7 days"], [15, "15 days"]].map(([value, textContent]) => el("button", { value, textContent, onclick: () => pick(value) })));
+    body.replaceChildren(title, el("div", { className: "soft", textContent: `${lat.toFixed(4)}, ${lng.toFixed(4)}${height === null || height === undefined ? "" : `, ${set.metric ? Math.round(height) + " m" : Math.round(height * 3.28084).toLocaleString() + " ft"}`}` }), el("div", {}, el("span", { className: "big", textContent: u.temp(h.temp) + u.degree.slice(1) }), ` ${FC.WORDS[h.code] ?? ""}`), el("div", { textContent: h.wind === null ? "" : `Wind ${h.from === null ? "" : W.compass(h.from) + " "}${u.wind(h.wind)} ${u.speed}${h.gust ? `, gusts ${u.wind(h.gust)}` : ""}` }),
+      el("div", { className: "soft", textContent: `Next 24 hours: ${u.temp(Math.min(...day1.map(q => q.temp)))} to ${u.temp(Math.max(...day1.map(q => q.temp)))}, gusts to ${u.wind(Math.max(...day1.map(q => q.gust ?? 0)))} ${u.speed}` }), table, ...(lines.length ? [el("div", { className: "outs" }, el("b", { textContent: "Storm outlook" }), ...lines)] : []), sizes, holder, el("p", { className: "soft", innerHTML: 'Days 8 to 15 are a rough guide. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); pick(7);
+    if (p.isOpen()) p._adjustPan?.();
+  } catch { if (mine === asking) { held.delete(`spot ${lat.toFixed(3)} ${lng.toFixed(3)}`); body.replaceChildren(title, el("p", { textContent: "This forecast could not be loaded. Try again." })); p.update() } }
+}
+map.on("contextmenu", e => { L.DomEvent.preventDefault(e.originalEvent); spotForecast(e.latlng) });
+map.on("click", e => { if (ahead()) spotForecast(e.latlng) });
+map.on("popupopen", e => { if (!e.popup.getContent().classList?.contains("spotf")) document.body.classList.remove("spotting") });
+
+// ---- Switching between now and the forecast
+function mode() {
+  const on = ahead(); $("layers").hidden = on; $("aheads").hidden = !on; $("fore").hidden = !on; $("current").hidden = on; map.closePopup(); troubles.clear(); trouble("ahead");
+  for (const k in DRAW) DRAW[k](); $("radar").hidden = !live("radar"); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low();
+}
+choice("mode", [["now", "Now"], ["forecast", "Forecast"]], "mode", mode);
+choice("aheads", [["rain", "Rain, snow"], ["wind", "Wind"], ["temp", "Temp"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
+document.addEventListener("units", () => { aheadKey(); drawAhead() });
+let settleAhead; map.on("moveend resize", () => { clearTimeout(settleAhead); settleAhead = setTimeout(() => { if (ahead()) drawAhead() }, 350) });
+setInterval(() => { if (!document.hidden && ahead() && (Date.now() > (hoursAhead[0] ?? 0) || !runs)) startAhead() }, 5 * MINUTE); document.addEventListener("visibilitychange", () => { if (document.hidden) stopAhead(); else if (ahead() && Date.now() > (hoursAhead[0] ?? 0)) startAhead() });
+aheadIcon(); mode();
+})();
