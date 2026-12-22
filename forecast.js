@@ -181,8 +181,10 @@ globalThis.forecast = (() => {
   // ---- One spot, from Open-Meteo: the blend where it reaches, then the best model there is
   const HOURLY = ["temperature_2m", "precipitation", "rain", "showers", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "thunderstorm_probability"];
   const spot = (lat, lon) => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), hourly: HOURLY.join(), forecast_days: 16, models: "ncep_nbm_conus,best_match", timeformat: "unixtime", wind_speed_unit: "kn", temperature_unit: "fahrenheit" });
-  function readSpot(a, now) {
-    const H = a.hourly, pick = (k, i) => H[k + "_ncep_nbm_conus"]?.[i] ?? H[k + "_best_match"]?.[i] ?? null, hours = [];
+  // The National Weather Service's own forecast: its page for a spot, and the question whether it has one there (only in the US)
+  const short = v => String(+v.toFixed(4)), official = (lat, lon) => ({ page: `https://forecast.weather.gov/MapClick.php?lat=${short(lat)}&lon=${short(lon)}`, ask: `https://api.weather.gov/points/${short(lat)},${short(lon)}` });
+  function readSpot(a, now) {   // where only one model has data, the names come without the model
+    const H = a.hourly, pick = (k, i) => H[k + "_ncep_nbm_conus"]?.[i] ?? H[k + "_best_match"]?.[i] ?? H[k]?.[i] ?? null, hours = [];
     H.time.forEach((t, i) => {
       if (t * 1000 < now - HOUR) return; const temp = pick("temperature_2m", i); if (temp === null) return;
       const code = pick("weather_code", i), water = pick("precipitation", i) ?? 0, icy = [56, 57, 66, 67].includes(code), cold = !icy && (temp <= 30 || temp <= 33 && water < .9), snow = Math.max(pick("snowfall", i) ?? 0, cold ? water * .7 : 0), melted = Math.min(water, snow / .7);   // the service counts 7 cm of snow for 10 mm of water
@@ -195,5 +197,5 @@ globalThis.forecast = (() => {
     const part = hours.slice(0, count), chances = part.map(h => h.storm).filter(v => v !== null), sum = k => part.reduce((a, h) => a + h[k], 0);
     return { snow: sum("snow"), rain: part.reduce((a, h) => a + Math.max(0, h.water - (h.kind === 2 ? h.water : Math.min(h.water, h.snow / .7))), 0), storm: chances.length >= part.length * .9 && part.length >= count * .9 ? Math.max(...chances) : null, whole: part.length >= count * .9 };
   }
-  return { AREAS, KINDS, TEMPS, WINDS, STORMS, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, readSpot, total };
+  return { AREAS, KINDS, TEMPS, WINDS, STORMS, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, official, readSpot, total };
 })();
