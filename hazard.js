@@ -61,9 +61,9 @@ globalThis.hazard = (() => {
   }
 
   // ---- Periods of hazard. facts per sample: { steep, on, ridge, canyon, open: share without trees or null, water: at a stream, zone: number of the avalanche zone or -1 }
-// Each kind: its name, color, and sign in a box of 16 (drawn as a line where it says so)
+// Each kind: its name, color, and sign in a box of 16 (drawn as a line where it says so), with a white part
   const KINDS = {
-    avalanche: ["Avalanche", "#ff5d52", "M1 4.5 12.5 14.5H1zM6.9 4.4a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0zM11 8.6a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0z"],
+    avalanche: ["Avalanche", "#ff5d52", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],
     storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
