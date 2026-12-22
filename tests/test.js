@@ -102,4 +102,15 @@ for (const f of ["trails.js", "trip.js"]) (0, eval)(fs.readFileSync(path.join(__
   const h = P.hours(list, plan, all); same(h.length, 2); near(h[1].end - h[1].t, 59.65 * 60e3, 20e3); near(h[0].water + h[1].water, 1.5 + 2, .05);
   same(P.places(list).length, 3); same(F.along([{ lat: 40, lon: -105, h: 2000.4 }, { lat: 41, lon: -106, h: 3000 }]).includes("elevation=2000%2C3000"), true);
 }
+
+// ---- Fronts: coded in whole degrees and in tenths, today's date from the issue, lines that go on, the later issue counting
+(0, eval)(fs.readFileSync(path.join(__dirname, "../fronts.js"), "utf8"));
+{
+  const N = fronts, T = Date.UTC(2026, 11, 31, 22), H = 36e5, fine = "CODSUS\n\nCODED SURFACE FRONTAL POSITIONS\nVALID 123121Z\nHIGHS 997 3721066 1021\n3190839\nLOWS 995 5021071\nCOLD 3861090 3801085\n3691092\nTROF 4051007 4051007\n$$", prog = "24HR PROG VALID 010000Z\nHIGHS 1026 4072 1026 52121 \nLOWS 998 5199 \nSTNRY 44108 44111 \nOCFNT 5199 5197 \n\n48HR PROG VALID 020000Z\nWARM 4592 4491\n";
+  const [c] = N.read(fine, T); same([c.valid, c.ahead, c.highs, c.lows, c.lines], [T - H, false, [{ mb: 997, at: [37.2, -106.6] }, { mb: 1021, at: [31.9, -83.9] }], [{ mb: 995, at: [50.2, -107.1] }], [{ kind: "cold", points: [[38.6, -109], [38, -108.5], [36.9, -109.2]] }]]);
+  const m = N.merge([{ words: fine, issued: T }, { words: prog, issued: T }, { words: prog.replace("998", "970"), issued: T - 6 * H }]); same(m.all.map(x => x.valid), [T - H, T + 2 * H, T + 26 * H]); same([m.all[1].lows[0].mb, m.all[1].highs[1].at, m.all[1].lines.map(l => l.kind)], [998, [52, -121], ["still", "occluded"]]);
+  same([N.pick(m, null) === m.now, N.pick(m, T + 5 * H).valid, N.pick(m, T + 40 * H)], [true, T + 2 * H, null]); same(N.wanted([{ id: "a", wmoCollectiveId: "ASUS01", issuanceTime: "2026-12-22T03:00:00Z" }, { id: "b", wmoCollectiveId: "ASUS02", issuanceTime: "2026-12-22T03:00:00Z" }]).map(x => x.id), ["b"]);
+}
+{ const px = new Uint8ClampedArray(8); F.paint("wind", [Float32Array.of(0, 30), null], px, W.SHADES, 1); assert(px[3] < 80 && px[7] === 255) }   // calm air barely tints the map
+for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5);   // very cold air keeps its differences down to -80 degrees F
 console.log("ok");

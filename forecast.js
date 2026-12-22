@@ -145,20 +145,20 @@ globalThis.forecast = (() => {
 
   // ---- Colors
   const rgb = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16));
-  const TEMPS = [[-20, "#f3e6ff"], [-10, "#dcc0ff"], [0, "#c6a2ff"], [10, "#a497ff"], [20, "#7da6ff"], [32, "#5fcbf5"], [40, "#45dcc4"], [50, "#5fe08a"], [60, "#aee45c"], [70, "#e6e34e"], [80, "#ffc44c"], [90, "#ff9a52"], [100, "#ff6257"], [110, "#c93063"]];
-  const WINDS = [[5, "#9fd8ee"], [10, "#ffe88a"], [15, "#ffe14d"], [20, "#ffb84a"], [30, "#ff8a2e"], [35, "#ff4d5e"], [45, "#d42a8e"], [55, "#9a38dc"], [70, "#e9d2ff"]];   // mph
+  const TEMPS = [[-80, "#f4fbff"], [-60, "#b2d3f3"], [-40, "#6b8bd0"], [-20, "#27348f"], [0, "#2650c8"], [20, "#3f9bf4"], [32, "#58caf3"], [40, "#45dcc4"], [60, "#aee45c"], [70, "#e6e34e"], [80, "#ffc44c"], [90, "#ff9a52"], [100, "#ff6257"], [110, "#c93063"]];
+  const WINDS = [[0, "#4f7fc4"], [5, "#4aa0dc"], [10, "#3fc3cf"], [15, "#45d3a0"], [20, "#86dc6c"], [25, "#d3df52"], [30, "#fbc443"], [40, "#fb8038"], [50, "#ee3f58"], [60, "#cc2f9c"], [75, "#8c3fd8"], [95, "#ecd9ff"]];   // mph, one color running into the next
   const STORMS = [[5, "#fff3b0"], [10, "#ffe14d"], [20, "#ffb02e"], [30, "#ff7a2f"], [50, "#f0305a"], [70, "#b0209a"]];
   const ramp = stops => { const s = stops.map(([v, c]) => [v, rgb(c)]); return v => { let i = 0; while (i < s.length - 2 && v >= s[i + 1][0]) i++; const f = Math.min(1, Math.max(0, (v - s[i][0]) / (s[i + 1][0] - s[i][0]))); return s[i][1].map((c, k) => c + (s[i + 1][1][k] - c) * f) } };
   const bands = stops => { const s = stops.map(([v, c]) => [v, rgb(c)]); return v => { let got = null; for (const [from, c] of s) if (v >= from) got = c; return got } };
   // Rain takes the radar's steps. As an hour's or six hours' average is lower than a shower's peak, it counts 2.5 times
   const STEPS = [.1, 1, 2, 4, 8, 12, 16, 24, 32, 50, 64, 100, 125, 200], pour = mm => { const v = mm * 2.5; let i = 0; while (i < 12 && v >= STEPS[i + 1]) i++; return Math.min(13, Math.max(0, i + Math.log(v / STEPS[i]) / Math.log(STEPS[i + 1] / STEPS[i]))) };
-  const level = (mm, kind) => kind === 0 ? pour(mm) : Math.min(13, Math.max(0, 13 * Math.log(mm / .04) / Math.log(300))), warm = ramp(TEMPS), windy = bands(WINDS), stormy = bands(STORMS);
+  const level = (mm, kind) => kind === 0 ? pour(mm) : Math.min(13, Math.max(0, 13 * Math.log(mm / .04) / Math.log(300))), warm = ramp(TEMPS), windy = ramp(WINDS), stormy = bands(STORMS);
   const LEAST = h => h === 1 ? .1 : .04;   // mm in an hour: less is not drawn
   function paint(kind, values, data, shades, h) {
     const [a, b] = values;
     for (let i = 0; i < a.length; i++) {
       const v = a[i]; let c = null, solid = 1; if (v !== v) continue;
-      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "wind") c = windy(v * 1.15078); else c = stormy(v);
+      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "wind") { const mph = v * 1.15078; c = windy(mph); solid = Math.min(1, .25 + mph / 14) } else c = stormy(v);
       if (c) { data[i * 4] = c[0]; data[i * 4 + 1] = c[1]; data[i * 4 + 2] = c[2]; data[i * 4 + 3] = 255 * solid }
     }
   }

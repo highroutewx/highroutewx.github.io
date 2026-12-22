@@ -94,8 +94,9 @@ Also without a server or storage: NOAA publishes its blend as GeoTIFFs in small 
 | Rain and snow, wind, temperature, thunderstorm chance | NOAA National Blend of Models, 2.5 km (`noaa-nbm-pds` on AWS: lower 48 with Canada to about 54° north, and Alaska) | Runs of 0, 6, 12 and 18 UTC, used once complete (about 1.5 hours later). Hourly to 36 hours after the run, then every 6 hours to 11 days; thunderstorms to 8 days |
 | The same, farther north | ECCC GeoMet as plain numbers (WCS): RDPS 10 km to 84 hours, then GDPS 15 km to 10 days | Blended over the last 40 cells (100 km) inside the edge of NOAA's grid. Thunderstorms to 6 days |
 | Rain or snow | Snowfall, ice and temperature of the same blend | Its amounts of snow are rounded, so small ones go by temperature. Checked against the blend's own chances of rain and snow |
+| Fronts, highs and lows (also on the conditions map) | Weather Prediction Center's coded charts, through api.weather.gov (product type COD: ASUS02 for now, FSUS02 for the forecast) | North America. Now every 3 hours, to a tenth of a degree; forecasts to 48 hours, in whole degrees. The map takes the chart within 6.5 hours of its time. Drawn by fronts.js |
 | Hail and storm outlooks | Storm Prediction Center, NOAA map service | Hail days 1 and 2; day 3 is any severe storm; storms days 1 to 8. Lower 48 only |
-| Spot forecast | Open-Meteo (CC BY 4.0; free for sites without ads or subscriptions, 10,000 calls a day for each visitor's address) | The blend to 11 days in its area, other models after and elsewhere. It receives the coordinates tapped |
+| Spot forecast | Open-Meteo (CC BY 4.0; free for sites without ads or subscriptions, 10,000 calls a day for each visitor's address) | The blend to 11 days in its area, other models after and elsewhere. It receives the coordinates tapped. The full forecast (detail.js) has its own address, `#spot=lat,lon` |
 
 Differences from the plan above: the map reaches 11 days, not 15 (the spot forecast reaches 15); R2 storage was not needed.
 
