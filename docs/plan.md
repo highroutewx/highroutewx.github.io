@@ -108,7 +108,7 @@ Everything runs in the page: no server, no account, no key.
 
 | Part | How | Notes |
 |---|---|---|
-| Snap to roads and trails | Our own (trails.js): OpenFreeMap's zoom 14 tiles, joined into a network on the device; shortest way, preferring small roads and trails | Compared with Valhalla's shortest route on 7 hikes and one town: within 38 m, most within a few meters. A road or trail counts within 28 pixels of the tap, at most 1.2 km. At most 160 tiles for one leg (about 20 km straight). The outside services tried (BRouter, Valhalla) are not used |
+| Snap to roads and trails | Our own (trails.js): OpenFreeMap's zoom 14 tiles, joined into a network on the device; shortest way, preferring small roads and trails | Compared with Valhalla's shortest route on 7 hikes and one town: within 38 m, most within a few meters. A road or trail counts within 18 pixels of the tap (6 m to 1.2 km), kept with each point; a leg with an end away from any is a straight line, without a message. At most 160 tiles for one leg (about 20 km straight). The outside services tried (BRouter, Valhalla) are not used |
 | Import | GPX, KML, GeoJSON, read on the device, to 20 MB | Markers within 150 m of the line are offered as stops |
 | Heights | Terrain Tiles, zoom 13 (12 for routes over 60 km), smoothed over about 200 m | |
 | Pace | Munter's rule by type of travel, with slow, normal and fast | An edited arrival fixes that leg's time; later stops move along |

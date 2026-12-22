@@ -140,4 +140,15 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   same(run({ storm: 20 }), [["storm", 1, 0, 19], ["avalanche", 3, 70, 79], ["storm", 1, 90, 100]]); same(run({ storm: 60 })[0], ["storm", 2, 0, 19]); same(run({ storm: null }), run({}));
   same(run({ water: 9 }).filter(r => r[0] === "flood"), [["flood", 1, 40, 49]]); same(run({ water: 9, snow: 6.3, kind: 2 }).filter(r => r[0] === "flood"), []); same(run({ gust: 40, water: 2, snow: 1.4, kind: 2 }).filter(r => r[0] === "blizzard"), [["blizzard", 2, 0, 19], ["blizzard", 2, 90, 100]]);
 }
-console.log("ok");
+
+// ---- Snapping by the tap: a leg follows the trail only when both ends are near it
+(async () => {
+  const S = trails.SIDE, X = 3400, Y = 6200, ox = X * S, oy = Y * S, unitM = trails.length([[ox, oy + 2000], [ox + 1, oy + 2000]]), load = async (x, y) => x === X && y === Y ? [{ kind: "path", slow: 1, level: 0, points: [ox + 100, oy + 2000, ox + 2000, oy + 2000, ox + 2000, oy + 500, ox + 4000, oy + 500] }] : [], p = (x, y) => trails.place([ox + x, oy + y]), off = m => m / unitM;
+  const on = await trails.leg(p(500, 2000), p(3500, 500 + off(10)), load, 20); same([on.why, on.points.length > 3], [undefined, true]);
+  const out = await trails.leg(p(500, 2000 + off(5)), p(1500, 2000 + off(60)), load, 20); same([out.why, !!out.start, out.end], ["none", true, null]);
+  const back = await trails.leg(p(1500, 2000 + off(60)), p(1800, 2000 + off(5)), load, 20); same([back.why, back.start, !!back.end], ["none", null, true]);
+  const each = await trails.leg(p(1500, 2000 + off(15)), p(3500, 500 + off(15)), load, [8, 30]); same([each.why, each.start, !!each.end], ["none", null, true]);   // each end keeps its own distance
+  const lost = await trails.leg(p(500, 2000), p(3500, 500), async () => [], 20); same([lost.why, lost.start, lost.end], ["none", null, null]);
+  console.log("ok");
+})().catch(e => { console.error(e); process.exit(1) });
+

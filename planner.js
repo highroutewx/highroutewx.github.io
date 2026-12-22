@@ -27,29 +27,31 @@ function linesOf(x, y) {
   had = new Promise((done, fail) => { waiting.push(async () => { try { const r = await fetch((await address()).replace("{z}", trails.Z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return done([]); if (!r.ok) throw Error(r.status); done(trails.read(await r.arrayBuffer(), x, y)) } catch (e) { tiles.delete(k); fail(e) } }); pump() });
   tiles.set(k, had); if (tiles.size > 400) tiles.delete(tiles.keys().next().value); return had;
 }
-const WHY = { none: "No road or trail near that point: drawn as a straight line.", far: "Too far apart to follow trails: drawn as a straight line. Add points in between.", apart: "No connected way there: drawn as a straight line.", failed: "Trails could not be loaded: drawn as a straight line." };
+const WHY = { none: "", far: "Too far apart to follow trails: drawn as a straight line. Add points in between.", apart: "No connected way there: drawn as a straight line.", failed: "Trails could not be loaded: drawn as a straight line." };
 let chain = Promise.resolve(), jobs = 0, said = "";
 const at = p => [p.lat, p.lon], still = (p, q) => p.lat === q.lat && p.lon === q.lon, resume = () => { for (const p of route.points) if (p.how === "wait") find(p.id) };
+// How near a road or trail must be for a point to go onto it: some pixels on the screen when the point is placed, so that zooming in allows a point beside a trail
+const nearby = lat => Math.min(1200, Math.max(6, 18 * 40075017 / 256 / 2 ** map.getZoom() * Math.cos(lat * Math.PI / 180)));
 // The way to a point from the one before, one after the other, as a snapped point moves onto its trail. moves: whether the points may
 function find(id, moves = true) {
   if (!jobs++) said = ""; trouble("snap", "Following trails…");
   chain = chain.then(async () => {
-    const i = route.points.findIndex(p => p.id === id); if (i < 1) return; const a = route.points[i - 1], b = route.points[i], reach = Math.min(1200, Math.max(40, 28 * 40075017 / 256 / 2 ** map.getZoom() * Math.cos(b.lat * Math.PI / 180)));
+    const i = route.points.findIndex(p => p.id === id); if (i < 1) return; const a = route.points[i - 1], b = route.points[i], reach = [a, b].map(p => p.near ?? nearby(p.lat));
     let got; try { got = await trails.leg(at(a), at(b), linesOf, reach) } catch { got = { why: "failed" } }
     const now = route.points, j = now.findIndex(p => p.id === id); if (j < 1 || now[j].how !== "wait" || !still(now[j], b) || !still(now[j - 1], a)) return;   // moved in the meantime: another search follows
-    const next = now.slice(), A = now[j - 1], B = now[j]; if (got.points) {
-      const line = got.points.slice(), first = j === 1 && moves, last = moves && !(now[j + 1] && now[j + 1].how !== "straight" && now[j + 1].how !== "wait"); if (!first && P.meters(at(a), line[0]) > 1) line.unshift(at(a)); if (!last && P.meters(at(b), line.at(-1)) > 1) line.push(at(b));
+    const next = now.slice(), A = now[j - 1], B = now[j], first = j === 1 && moves, last = moves && !(now[j + 1] && now[j + 1].how !== "straight" && now[j + 1].how !== "wait"); if (got.points) {
+      const line = got.points.slice(); if (!first && P.meters(at(a), line[0]) > 1) line.unshift(at(a)); if (!last && P.meters(at(b), line.at(-1)) > 1) line.push(at(b));
       if (first) next[0] = { ...A, lat: line[0][0], lon: line[0][1] }; next[j] = { ...B, lat: line.at(-1)[0], lon: line.at(-1)[1], line, how: "snap" }; if (now[j + 1] && last) next[j + 1] = { ...now[j + 1], line: [line.at(-1), ...now[j + 1].line.slice(1)] };
-    } else { said = WHY[got.why]; const end = moves && !now[j + 1] && got.end || at(b); next[j] = { ...B, lat: end[0], lon: end[1], line: [at(a), end], how: "straight" } }
+    } else { said = WHY[got.why] || said; const start = first && got.start || at(a), end = last && got.end || at(b); if (first) next[0] = { ...A, lat: start[0], lon: start[1] }; next[j] = { ...B, lat: end[0], lon: end[1], line: [start, end], how: "straight" }; if (now[j + 1] && last) next[j + 1] = { ...now[j + 1], line: [end, ...now[j + 1].line.slice(1)] } }
     change(next, false);
   }).catch(() => { }).finally(() => { if (!--jobs) trouble("snap", said) });
 }
 function add(latlng) {
-  const { lat, lng: lon } = latlng, prev = route.points.at(-1), p = { id: newId(), lat, lon, ...(prev ? { line: [at(prev), [lat, lon]], how: set.snap ? "wait" : "straight" } : {}) }; trouble("snap"); change([...route.points, p]); if (prev && set.snap) find(p.id);
+  const { lat, lng: lon } = latlng, prev = route.points.at(-1), p = { id: newId(), lat, lon, near: nearby(lat), ...(prev ? { line: [at(prev), [lat, lon]], how: set.snap ? "wait" : "straight" } : {}) }; trouble("snap"); change([...route.points, p]); if (prev && set.snap) find(p.id);
 }
 function redo(points, ids) { change(points); for (const id of ids) { const p = route.points.find(q => q.id === id); if (p?.how === "wait") find(id, false) } }
 function moved(id, { lat, lng: lon }) {
-  const i = route.points.findIndex(p => p.id === id), a = route.points[i - 1], b = route.points[i + 1], next = route.points.slice(), how = set.snap ? "wait" : "straight"; next[i] = { ...next[i], lat, lon, ...(a ? { line: [at(a), [lat, lon]], how } : {}) }; if (b) next[i + 1] = { ...b, line: [[lat, lon], at(b)], how }; change(next);
+  const i = route.points.findIndex(p => p.id === id), a = route.points[i - 1], b = route.points[i + 1], next = route.points.slice(), how = set.snap ? "wait" : "straight"; next[i] = { ...next[i], lat, lon, near: nearby(lat), ...(a ? { line: [at(a), [lat, lon]], how } : {}) }; if (b) next[i + 1] = { ...b, line: [[lat, lon], at(b)], how }; change(next);
   if (set.snap) { if (a) find(id); if (b) find(b.id, !a) }
 }
 function drop(id) {
@@ -59,7 +61,7 @@ function drop(id) {
 }
 function stopHere(latlng) {   // a stop on the line, which cuts the way there in two
   let best = null; route.points.forEach((p, i) => { if (!i) return; const o = P.onLine(p.line, at({ lat: latlng.lat, lon: latlng.lng })); if (o && (!best || o.far < best.far)) best = { ...o, k: i } }); if (!best) return;
-  const b = route.points[best.k], s = { id: newId(), lat: best.at[0], lon: best.at[1], line: [...b.line.slice(0, best.i + 1), best.at], how: b.how, stop: true, stay: 15, split: true }, next = route.points.slice(); next.splice(best.k, 1, s, { ...b, line: [best.at, ...b.line.slice(best.i + 1)], fixed: null }); change(next); return s;
+  const b = route.points[best.k], s = { id: newId(), lat: best.at[0], lon: best.at[1], near: 8, line: [...b.line.slice(0, best.i + 1), best.at], how: b.how, stop: true, stay: 15, split: true }, next = route.points.slice(); next.splice(best.k, 1, s, { ...b, line: [best.at, ...b.line.slice(best.i + 1)], fixed: null }); change(next); return s;
 }
 
 // ---- On the map

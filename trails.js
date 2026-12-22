@@ -81,16 +81,17 @@ globalThis.trails = (() => {
     return out;
   }
   const length = points => points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) * scale(p[1]) : 0, 0);
-  /** A leg along roads and trails. from, to: [lat, lon]; load(x, y): the lines of that tile (read); reach: how far, in meters, a road or trail may be.
-   *  Gives { points: [[lat, lon], …], meters } or { why: "far" | "none" | "apart", end }: too long to search, nothing near an end, or not connected */
+  /** A leg along roads and trails. from, to: [lat, lon]; load(x, y): the lines of that tile (read); reach: how far, in meters, a road or trail may be, or one for each end.
+   *  Gives { points: [[lat, lon], …], meters } or { why: "far" | "none" | "apart", start, end }: too long to search, an end that is off the trails, or not connected; start and end: those places on their trails, where they have one */
   async function leg(from, to, load, reach = 150, most = 160) {
-    const a = unit(...from), b = unit(...to), straight = length([a, b]); let wide = Math.max(straight * 1.35, straight + 1500), had = null, got = null;
+    const [ra, rb] = [].concat(reach, reach), a = unit(...from), b = unit(...to), straight = length([a, b]); let wide = Math.max(straight * 1.35, straight + 1500), got = null;
+    const [start, end] = await Promise.all([[a, ra], [b, rb]].map(async ([q, r]) => { const near = network((await Promise.all(around(q, q, 2 * r).map(([x, y]) => load(x, y)))).flat()).nearest(q, r); return near && place(near.at) })), ends = { start, end }; if (!start || !end) return { why: "none", ...ends };
     for (let go = 0; go < 4; go++) {
-      const tiles = around(a, b, wide); if (tiles.length > most) return got ?? { why: go ? "apart" : "far" };
-      const net = network((await Promise.all(tiles.map(([x, y]) => load(x, y)))).flat()), p = net.nearest(a, reach), q = net.nearest(b, reach); if (!p || !q) return { why: "none", end: q && place(q.at) };   // with the end on its trail, if that has one
+      const tiles = around(a, b, wide); if (tiles.length > most) return got ?? { why: go ? "apart" : "far", ...ends };
+      const net = network((await Promise.all(tiles.map(([x, y]) => load(x, y)))).flat()), p = net.nearest(a, ra), q = net.nearest(b, rb); if (!p || !q) return { why: "none", ...ends };
       const w = way(net, p, q); if (w) { got = { points: w.points.map(place), meters: length(w.points), tiles: tiles.length }; if (w.cost <= wide) return got; wide = w.cost + 1 } else wide *= 1.8;   // a shorter way may run outside: look there too
     }
-    return got ?? { why: "apart" };
+    return got ?? { why: "apart", ...ends };
   }
   return { Z, SIDE, unit, place, read, cut, network, way, around, length, leg };
 })();
