@@ -52,17 +52,19 @@ globalThis.forecast = (() => {
     return out;
   }
 
-  // A file of the blend, of which only the tiles in view are read. get(url, from, to) gives the bytes of a part
-  function open(url, get) {
-    const tiles = new Map(); let start;
-    const header = () => start ??= get(url, 0, 16383).then(head).catch(e => { start = undefined; throw e });
+  // A file of the blend, of which only the tiles in view are read. get(url, from, to) gives the bytes of a part. A small file, or one that is mostly in view, comes whole.
+  // unpack(h, bytes) turns a tile into numbers, also outside the page's own thread
+  const LITTLE = 120e3;
+  function open(url, get, size = Infinity, unpack = async (h, bytes) => block(h, bytes)) {
+    const tiles = new Map(), little = size <= LITTLE; let start, all;
+    const header = () => start ??= (little ? all = get(url, 0, size - 1) : get(url, 0, 16383)).then(head).catch(e => { start = undefined; throw e });
     async function need(list) {   // tiles that lie close together come in one request
-      const h = await header(), want = list.filter(i => !tiles.has(i) && h.sizes[i] > 0).sort((a, b) => h.starts[a] - h.starts[b]), groups = [];
-      for (const i of want) { const g = groups.at(-1); if (g && h.starts[i] - g.end < 24e3) { g.list.push(i); g.end = h.starts[i] + h.sizes[i] } else groups.push({ list: [i], from: h.starts[i], end: h.starts[i] + h.sizes[i] }) }
-      for (const g of groups) { const got = get(url, g.from, g.end - 1); for (const i of g.list) { const one = got.then(b => block(h, new Uint8Array(b, h.starts[i] - g.from, h.sizes[i]))); one.catch(() => tiles.delete(i)); tiles.set(i, one) } }
+      const h = await header(), want = list.filter(i => !tiles.has(i) && h.sizes[i] > 0).sort((a, b) => h.starts[a] - h.starts[b]), groups = [], much = want.reduce((sum, i) => sum + h.sizes[i], 0) > .6 * h.sizes.reduce((a, b) => a + b, 0);
+      for (const i of want) { const g = groups.at(-1); if (g && (little || much || h.starts[i] - g.end < 64e3)) { g.list.push(i); g.end = Math.max(g.end, h.starts[i] + h.sizes[i]) } else groups.push({ list: [i], from: h.starts[i], end: h.starts[i] + h.sizes[i] }) }
+      for (const g of groups) { const got = little ? all : get(url, g.from, g.end - 1), from = little ? 0 : g.from; for (const i of g.list) { const one = got.then(b => unpack(h, new Uint8Array(b, h.starts[i] - from, h.sizes[i]))); one.catch(() => tiles.delete(i)); tiles.set(i, one) } }
       return new Map(await Promise.all(list.map(async i => [i, await tiles.get(i)])));
     }
-    return { header, need };
+    return { header, need, get held() { return tiles.size } };
   }
 
   // Where each cell of the picture lies on one of the blend's maps: column and row there (NaN outside), and how far inside its edge from 0 to 1
@@ -72,23 +74,62 @@ globalThis.forecast = (() => {
       const ring = A.ring(lats[r]);
       for (let c = 0; c < cols; c++) {
         const [mx, my] = A.at(ring, sides[c]), i = r * cols + c, gx = (mx - grid.tie[3]) / grid.step[0] - .5, gy = (grid.tie[4] - my) / grid.step[1] - .5, inside = Math.min(gx, gy, grid.cols - 1 - gx, grid.rows - 1 - gy);
-        if (inside >= 0 && lats[r] > 0) { x[i] = gx; y[i] = gy; edge[i] = Math.min(1, inside / 40); any = true } if (!(edge[i] >= 1)) all = false;
+        if (inside >= 0 && lats[r] > 0) { x[i] = gx; y[i] = gy; edge[i] = Math.min(1, inside / (grid.rim ?? 40)); any = true } if (!(edge[i] >= 1)) all = false;
       }
     }
     return { x, y, edge, any, all };
   }
   // Values at those places, between the four nearest numbers, or the nearest number itself for directions
-  async function sample(file, p, exact) {
-    const h = await file.header(), across = Math.ceil(h.cols / h.wide), want = new Set(), out = new Float32Array(p.x.length).fill(NaN), tile = (cx, cy) => Math.floor(cy / h.high) * across + Math.floor(cx / h.wide);
-    for (let i = 0; i < p.x.length; i++) if (p.x[i] === p.x[i]) { const a = Math.floor(p.x[i]), b = Math.floor(p.y[i]), c = Math.min(a + 1, h.cols - 1), d = Math.min(b + 1, h.rows - 1); want.add(tile(a, b)); want.add(tile(c, b)); want.add(tile(a, d)); want.add(tile(c, d)) }
-    const got = await file.need([...want]), at = (cx, cy) => { const v = got.get(tile(cx, cy))?.[(cy % h.high) * h.wide + cx % h.wide]; return v === undefined || v === h.none || v <= -9000 ? NaN : v };
+  function between(at, { cols, rows }, p, exact) {
+    const out = new Float32Array(p.x.length).fill(NaN);
     for (let i = 0; i < out.length; i++) {
       if (p.x[i] !== p.x[i]) continue; const nx = Math.round(p.x[i]), ny = Math.round(p.y[i]); if (exact) { out[i] = at(nx, ny); continue }
-      const a = Math.floor(p.x[i]), b = Math.floor(p.y[i]), c = Math.min(a + 1, h.cols - 1), d = Math.min(b + 1, h.rows - 1), fx = p.x[i] - a, fy = p.y[i] - b, v = (at(a, b) * (1 - fx) + at(c, b) * fx) * (1 - fy) + (at(a, d) * (1 - fx) + at(c, d) * fx) * fy;
+      const a = Math.floor(p.x[i]), b = Math.floor(p.y[i]), c = Math.min(a + 1, cols - 1), d = Math.min(b + 1, rows - 1), fx = p.x[i] - a, fy = p.y[i] - b, v = (at(a, b) * (1 - fx) + at(c, b) * fx) * (1 - fy) + (at(a, d) * (1 - fx) + at(c, d) * fx) * fy;
       out[i] = v === v ? v : at(nx, ny);
     }
     return out;
   }
+  async function sample(file, p, exact) {
+    const h = await file.header(), across = Math.ceil(h.cols / h.wide), want = new Set(), tile = (cx, cy) => Math.floor(cy / h.high) * across + Math.floor(cx / h.wide);
+    for (let i = 0; i < p.x.length; i++) if (p.x[i] === p.x[i]) { const a = Math.floor(p.x[i]), b = Math.floor(p.y[i]), c = Math.min(a + 1, h.cols - 1), d = Math.min(b + 1, h.rows - 1); want.add(tile(a, b)); want.add(tile(c, b)); want.add(tile(a, d)); want.add(tile(c, d)) }
+    const got = await file.need([...want]); return between((cx, cy) => { const v = got.get(tile(cx, cy))?.[(cy % h.high) * h.wide + cx % h.wide]; return v === undefined || v === h.none || v <= -9000 ? NaN : v }, h, p, exact);
+  }
+
+  // ---- Small maps: the same forecast in cells 3 times as wide, for the map zoomed out. maps/make.js makes them for each run, 4 steps to a file, one byte a number; 0 is nothing.
+  // Environment Canada's maps are among them for all of North America, in cells that serve every zoom, as its own server takes seconds for each
+  const TINY = { times: 3, steps: 4, url: "https://highroutewx.github.io/maps/", cell: 18000, box: [-19147000, 2038000, -5563000, 12118000] }, byte = v => Math.min(255, Math.max(1, Math.round(v)));
+  const BYTES = {
+    rain: [v => v < .02 ? 1 : byte(2 + 16 * Math.log2(v / .02)), b => b < 2 ? 0 : .02 * 2 ** ((b - 2) / 16)], kind: [v => v + 1, b => b - 1], wind: [v => byte(1 + v), b => b - 1],
+    from: [v => 1 + Math.round((v % 360 + 360) % 360 / 6) % 60, b => (b - 1) * 6], temp: [v => byte(1 + v + 80), b => b - 81], part: [v => byte(1 + v / 4), b => (b - 1) * 4], index: [v => byte(1 + v / 2), b => (b - 1) * 2],
+  };
+  const PLANES = { rain: ["rain", "kind"], wind: ["wind", "from"], temp: ["temp"], storm: ["part"], sky: ["part"], air: ["index"], smoke: ["rain"] };
+  function shrink(kind, values, cols, rows, n = TINY.times) {   // the average of 3 by 3 cells; the kind that brings the most water; the direction that most of the wind has
+    const wide = Math.ceil(cols / n), high = Math.ceil(rows / n), planes = PLANES[kind].map(() => new Uint8Array(wide * high)), [a, b] = values;
+    for (let y = 0; y < high; y++) for (let x = 0; x < wide; x++) {
+      let sum = 0, count = 0, of = 0, dx = 0, dy = 0; const water = [0, 0, 0, 0];
+      for (let r = y * n; r < Math.min(rows, y * n + n); r++) for (let c = x * n; c < Math.min(cols, x * n + n); c++) {
+        const i = r * cols + c, v = a[i]; of++; if (v !== v) continue; sum += v; count++;
+        if (kind === "rain" && b[i] === b[i]) water[b[i]] += v + 1e-6; if (kind === "wind" && b[i] === b[i]) { dx += v * Math.sin(b[i] * RAD); dy += v * Math.cos(b[i] * RAD) }
+      }
+      if (count * 2 < of) continue; const o = y * wide + x; planes[0][o] = BYTES[PLANES[kind][0]][0](sum / count);
+      if (kind === "rain" && water.some(w => w)) planes[1][o] = BYTES.kind[0](water.indexOf(Math.max(...water))); if (kind === "wind" && (dx || dy)) planes[1][o] = BYTES.from[0](Math.atan2(dx, dy) / RAD);
+    }
+    for (const p of planes) for (let y = 0; y < high; y++) for (let x = wide - 1; x > 0; x--) p[y * wide + x] -= p[y * wide + x - 1];   // differences pack better
+    return planes;
+  }
+  function unshrink(kind, bytes, nth, { cols, rows }) {   // the numbers of one step in a file
+    const size = cols * rows, names = PLANES[kind]; if (bytes.length < (nth + 1) * names.length * size) throw Error("cut short");
+    return names.map((name, k) => { const from = (nth * names.length + k) * size, means = Float32Array.from({ length: 256 }, (_, b) => b ? BYTES[name][1](b) : NaN), out = new Float32Array(size); for (let y = 0, i = 0; y < rows; y++) for (let x = 0, b = 0; x < cols; x++, i++) { b = b + bytes[from + i] & 255; out[i] = means[b] } return out });
+  }
+  // The file that holds a step, and its place there. A run 6 hours older still serves where it has the same hours
+  function tinyAt(index, area, kind, t, h, run) { if (index?.v !== 1 || !(run - index.run <= 6 * HOUR && run >= index.run)) return null; for (const [name, list] of index.files[`${area} ${kind}`] ?? []) { const nth = list.findIndex(([at, hours]) => at === t && hours === h); if (nth >= 0) return { name, nth, grid: index.areas[area] } } return null }
+  const tiny = (kind, planes, grid, p) => planes.map((v, k) => between((x, y) => v[y * grid.cols + x], grid, p, k === 1));
+  function flat({ cols, rows, flat: [west, north, dx, dy] }, cells) {   // where the picture's cells lie on a map in the projection of the page
+    const across = cells.lons.map(d => (turn(d) * RAD * MERC - west) / dx - .5), down = cells.lats.map(d => (north - Math.asinh(Math.tan(d * RAD)) * MERC) / dy - .5), count = cells.cols * cells.rows, x = new Float32Array(count).fill(NaN), y = new Float32Array(count); let any = false, all = true;
+    for (let r = 0, i = 0; r < cells.rows; r++) for (let c = 0; c < cells.cols; c++, i++) if (across[c] >= 0 && across[c] <= cols - 1 && down[r] >= 0 && down[r] <= rows - 1) { x[i] = across[c]; y[i] = down[r]; any = true } else all = false;
+    return { x, y, any, all };
+  }
+  const wideOf = cells => (cells.lats[0] - cells.lats.at(-1)) * 111200 / (cells.rows - 1);   // meters that a cell of the picture takes
   const cellsOf = ({ box: [w, s, e, north], size }, px) => {
     const cols = Math.max(2, Math.round(size[0] / px)), rows = Math.max(2, Math.round(size[1] / px));
     return { cols, rows, lons: Array.from({ length: cols }, (_, i) => (w + (i + .5) / cols * (e - w)) / MERC / RAD), lats: Array.from({ length: rows }, (_, i) => Math.atan(Math.sinh((north - (i + .5) / rows * (north - s)) / MERC)) / RAD) };
@@ -100,6 +141,7 @@ globalThis.forecast = (() => {
   const versions = xml => keys(xml).filter(k => /^blendv[\d.]+\/$/.test(k)).sort((a, b) => parseFloat(b.slice(6)) - parseFloat(a.slice(6)));
   const runsBefore = now => Array.from({ length: 6 }, (_, i) => (Math.floor(now / (6 * HOUR)) - i) * 6 * HOUR);
   const fileTimes = xml => new Map(keys(xml).flatMap(k => { const m = /_(\d{4}-\d\d-\d\dT\d\d:\d\d)\.tif$/.exec(k); return m ? [[Date.parse(m[1] + "Z"), NBM + k.split("/").map(encodeURIComponent).join("/")]] : [] }));
+  const fileSizes = xml => new Map([...xml.matchAll(/<Contents>.*?<\/Contents>/gs)].map(([c]) => [NBM + (/<Key>([^<]+)/.exec(c)?.[1] ?? "").split("/").map(encodeURIComponent).join("/"), +(/<Size>(\d+)/.exec(c)?.[1] ?? Infinity)]));
   const steps = (run, now) => {   // every hour to 36 hours after the run, then every 6 hours to 11 days
     const all = []; for (let t = Math.ceil(now / HOUR) * HOUR; t <= run + 36 * HOUR; t += HOUR) all.push(t);
     for (let t = Math.floor((all.at(-1) ?? now) / (6 * HOUR) + 1) * 6 * HOUR; t <= run + 264 * HOUR; t += 6 * HOUR) all.push(t); return all;
@@ -201,5 +243,5 @@ globalThis.forecast = (() => {
     const part = hours.slice(0, count), chances = part.map(h => h.storm).filter(v => v !== null), sum = k => part.reduce((a, h) => a + h[k], 0);
     return { snow: sum("snow"), rain: part.reduce((a, h) => a + Math.max(0, h.water - (h.kind === 2 ? h.water : Math.min(h.water, h.snow / .7))), 0), storm: chances.length >= part.length * .9 && part.length >= count * .9 ? Math.max(...chances) : null, whole: part.length >= count * .9 };
   }
-  return { AREAS, KINDS, TEMPS, WINDS, STORMS, SKIES, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
+  return { AREAS, KINDS, TEMPS, WINDS, STORMS, SKIES, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, TINY, PLANES, shrink, unshrink, tinyAt, tiny, flat, wideOf, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, fileSizes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
 })();

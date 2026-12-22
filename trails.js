@@ -93,5 +93,28 @@ globalThis.trails = (() => {
     }
     return got ?? { why: "apart", ...ends };
   }
-  return { Z, SIDE, unit, place, read, cut, network, way, around, length, leg };
+  // Trails open to motor vehicles, which the map's own data does not tell: from the Forest Service's motor vehicle use maps, and on other land from the USGS's national trails. The box of a tile, a little larger
+  function motorUrls(z, x, y) {
+    const n = 2 ** z, lon = v => v / n * 360 - 180, lat = v => Math.atan(Math.sinh(Math.PI * (1 - 2 * v / n))) * 180 / Math.PI, geometry = [lon(x - .02), lat(y + 1.02), lon(x + 1.02), lat(y - .02)].map(v => v.toFixed(5)).join();
+    return [["https://apps.fs.usda.gov/arcx/rest/services/EDW/EDW_MVUM_01/MapServer/5", ["motorcycle", "atv", "fourwd_gt50inches", "otherwheeled_ohv"], "('open')"], ["https://carto.nationalmap.gov/arcgis/rest/services/transportation/MapServer/37", ["motorcycle", "ohvisorunder50inches", "ohvover50inches"], "('Yes','Y')"]].map(([url, names, yes]) => `${url}/query?` + new URLSearchParams({ where: names.map(k => `${k} IN ${yes}`).join(" OR "), geometry, geometryType: "esriGeometryEnvelope", inSR: 4326, outSR: 4326, spatialRel: "esriSpatialRelIntersects", outFields: "objectid", geometryPrecision: 5, maxAllowableOffset: .00005, f: "geojson" }));
+  }
+  // Their lines as pieces in the numbers of the tiles, sorted into squares of about 50 m
+  const NET = 80;
+  function motorNet(answers) {
+    if (!answers.every(a => Array.isArray(a.features))) throw Error("trails"); const net = new Map(), at = ([lon, lat]) => [(lon + 180) / 360 * 2 ** 14 * SIDE, (1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * 2 ** 14 * SIDE];
+    for (const { geometry: g } of answers.flatMap(a => a.features)) for (const line of !g ? [] : g.type === "LineString" ? [g.coordinates] : g.coordinates) for (let i = 1; i < line.length; i++) {
+      const a = at(line[i - 1]), b = at(line[i]), piece = [...a, ...b]; for (let n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / NET)), k = 0; k <= n; k++) { const key = `${Math.floor((a[0] + (b[0] - a[0]) * k / n) / NET)},${Math.floor((a[1] + (b[1] - a[1]) * k / n) / NET)}`; const had = net.get(key); had ? had.at(-1) !== piece && had.push(piece) : net.set(key, [piece]) }
+    }
+    return net;
+  }
+  // Whether most of a line runs along them, within about 25 m. scale: from the line's numbers to those of zoom 14
+  function motored(points, net, scale = 1) {
+    if (!net.size) return false; let on = 0, all = 0;
+    for (let i = 2; i < points.length; i += 2) { const ax = points[i - 2] * scale, ay = points[i - 1] * scale, bx = points[i] * scale, by = points[i + 1] * scale, n = Math.max(1, Math.ceil(Math.hypot(bx - ax, by - ay) / 40)); for (let k = 0; k < n; k++) { const f = (k + .5) / n; all++; if (close(net, ax + (bx - ax) * f, ay + (by - ay) * f)) on++ } }
+    return all > 0 && on / all >= .6;
+  }
+  function close(net, x, y) {
+    const cx = Math.floor(x / NET), cy = Math.floor(y / NET); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [ax, ay, bx, by] of net.get(`${cx + i},${cy + j}`) ?? []) { const dx = bx - ax, dy = by - ay, f = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); if (Math.hypot(x - ax - f * dx, y - ay - f * dy) <= 50) return true } return false;
+  }
+  return { Z, SIDE, motorUrls, motorNet, motored, unit, place, read, cut, network, way, around, length, leg };
 })();

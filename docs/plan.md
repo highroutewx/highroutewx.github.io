@@ -233,3 +233,9 @@ Like Snow Stake's sync code (see sync.js and worker/sync.js in snowstake/snowsta
 - Merging works per route: each route keeps when it was last edited. Routes added or deleted on one device are added or deleted on the others. If the same route was edited on two devices before they synced, the newer edit wins and the other is kept as a copy named "(other device)", so nothing is lost.
 - The same controls as Snow Stake: create a code, join with merge or replace, a link to join (the code leaves the address at once), start a new code, delete with confirmation.
 - Possible extra: a share link for one route, read-only, for a partner on the trip.
+
+## Faster forecast loops, and motorized trails
+
+Built in December 2026. **Small maps** (maps/make.js, .github/workflows/site.yml): for each run of NOAA's blend, 4 times a day, the forecast in cells 3 times as wide for the map zoomed out, and Environment Canada's models for all of North America in 18 km cells of the page's projection for every zoom, as its server takes seconds for each picture. One byte a number, 4 steps to a file, published with the site and not kept in the history. Without them the page reads NOAA's and Canada's own files. While a loop plays, the next 8 steps are made ready, 3 at a time; tiles are unpacked beside the page (unpack.js).
+
+**Motorized trails** (trails.js, base.js): trails that mostly run along one that the Forest Service's motor vehicle use maps or the USGS's national trails mark as open to motor vehicles, and all dirt roads, are drawn in rust with long dashes. US only; the data does not cover all land, so the others are just "other trails".

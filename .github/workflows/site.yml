@@ -1,0 +1,70 @@
+name: Publish the site and its small forecast maps
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["android/**", "worker/**", "docs/**"]
+  schedule:
+    - cron: "12,32,52 * * * *"   # GitHub skips many of these. A run ends at once when there is no new forecast, which comes 4 times a day
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: site
+jobs:
+  build:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      changed: ${{ steps.site.outputs.changed }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+        with: {persist-credentials: false}
+      - id: site
+        run: |
+          live="https://${GITHUB_REPOSITORY#*/}/maps"
+          mkdir new old
+          if [ "$GITHUB_EVENT_NAME" != push ]; then node maps/make.js new "$live/index.json"; fi
+          # A change of the page keeps the maps that are there
+          if [ ! -e new/index.json ]; then
+            if [ "$GITHUB_EVENT_NAME" = schedule ]; then echo "changed=false" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if curl -fsS --retry 3 -o old/index.json "$live/index.json"; then
+              node -e 'for (const f of Object.values(JSON.parse(require("fs").readFileSync("old/index.json", "utf8")).files)) for (const [n] of f) if (/^[\w-]+\.gz$/.test(n)) console.log(n)' > names
+              (cd old && xargs -P 8 -I{} curl -fsS --retry 3 -O "$live/{}" < ../names) && mv old/* new/ || echo "The maps could not be kept; the page uses NOAA's files until the next ones"
+            fi
+          fi
+          mkdir site
+          git ls-files | grep -vE '^(\.github|android|worker|tests|docs|maps)/' | xargs -I{} cp --parents {} site/
+          mkdir site/maps
+          if [ -e new/index.json ]; then cp new/* site/maps/; fi
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+      - if: steps.site.outputs.changed == 'true'
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf
+        with: {path: site}
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346
+  keep-active:   # GitHub stops schedules after 60 days without a change
+    if: github.event_name == 'schedule'
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7
+      - run: |
+          age=$(( ($(date +%s) - $(git log -1 --format=%ct)) / 86400 ))
+          if [ "$age" -ge 40 ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit --allow-empty -m "Keep scheduled updates active"
+            git push
+          fi

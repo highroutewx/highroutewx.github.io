@@ -6,8 +6,19 @@ const FC = forecast, HOURS = FC.HOUR, CELL = 2;
 
 // ---- Which run of the blend, and what it holds
 const opened = new Map(), partOf = async (url, from, to) => { const r = await fetch(url, { headers: { Range: `bytes=${from}-${to}` }, signal: AbortSignal.timeout(30000) }); if (r.status !== 206) throw Error(r.status); return r.arrayBuffer() };
-function fileAt(url) { let f = opened.get(url); if (!f) f = FC.open(url, partOf); opened.delete(url); opened.set(url, f); if (opened.size > 60) opened.delete(opened.keys().next().value); return f }
-const listing = (version, area, run, what) => hold(`nbm ${version}${area}${run}${what}`, async () => FC.fileTimes(await fetched(FC.list(FC.folder(version, area, run, what)), "text")));
+const sizes = new Map();
+function fileAt(url) {   // the last files stay for the next move of the map, up to about 80 MB
+  let f = opened.get(url); if (!f) f = FC.open(url, partOf, sizes.get(url), unpack); opened.delete(url); opened.set(url, f);
+  let tiles = 0; for (const [u, one] of [...opened].reverse()) { tiles += one.held; if (u !== url && tiles > 300) opened.delete(u) } return f;
+}
+// Tiles are unpacked by two helpers beside the page; without them, here
+let helpers = null, jobs = 0; const waiting = new Map(), here = async (h, bytes) => FC.block(h, bytes);
+function helpersGone() { helpers.forEach(w => w.terminate()); helpers = []; for (const { h, bytes, done, fail } of waiting.values()) here(h, bytes).then(done, fail); waiting.clear() }
+function unpack(h, bytes) {
+  if (!helpers) try { helpers = [0, 1].map(() => { const w = new Worker("unpack.js"); w.onerror = helpersGone; w.onmessage = ({ data }) => { const job = waiting.get(data.id); waiting.delete(data.id); if (job) data.error ? job.fail(Error(data.error)) : job.done(data.out) }; return w }) } catch { helpers = [] }
+  if (!helpers.length) return here(h, bytes); const { starts, sizes, tie, step, ...rest } = h, id = ++jobs, copy = bytes.slice(); return new Promise((done, fail) => { waiting.set(id, { h, bytes: copy, done, fail }); helpers[id % 2].postMessage({ id, h: rest, bytes: copy }) });
+}
+const listing = (version, area, run, what) => hold(`nbm ${version}${area}${run}${what}`, async () => { const xml = await fetched(FC.list(FC.folder(version, area, run, what)), "text"); if (sizes.size > 9000) sizes.clear(); for (const [url, size] of FC.fileSizes(xml)) sizes.set(url, size); return FC.fileTimes(xml) });
 const newest = () => hold("nbm run", async () => {
   const all = FC.versions(await fetched("https://noaa-nbm-pds.s3.amazonaws.com/?list-type=2&delimiter=/", "text")).slice(0, 2);
   for (const run of FC.runsBefore(Date.now())) for (const version of all) {
@@ -15,14 +26,29 @@ const newest = () => hold("nbm run", async () => {
   }
   throw Error("no run");
 });
+// Where the picture's cells lie on a forecast grid: the same for every step of the loop
+const spots = new WeakMap(); function placed(area, grid, cells) { let all = spots.get(cells); if (!all) spots.set(cells, all = new Map()); const key = `${area} ${grid.cols}`; if (!all.has(key)) all.set(key, grid.flat ? FC.flat(grid, cells) : FC.places(area, grid, cells)); return all.get(key) }
+// Zoomed out, the small maps are enough. Without them, as while they are being made, NOAA's own files serve
+const bundles = new Map(), index = () => hold("small maps", async () => fetched(FC.TINY.url + "index.json", "json", false).catch(() => null));
+function bundle(name) {
+  if (!bundles.has(name)) { const got = (async () => new Uint8Array(await new Response(new Blob([await fetched(FC.TINY.url + name, "arrayBuffer")]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()))(); got.catch(() => setTimeout(() => bundles.delete(name), 60e3)); bundles.set(name, got); if (bundles.size > 12) bundles.delete(bundles.keys().next().value) }
+  return bundles.get(name);
+}
+async function little(area, kind, t, h, cells, run) {
+  if (FC.wideOf(cells) < 5700 || !globalThis.DecompressionStream) return null; const at = FC.tinyAt(await index(), area, kind, t, h, run); if (!at) return null;
+  const p = placed(area, at.grid, cells); if (!p.any) return null; return { values: FC.tiny(kind, FC.unshrink(kind, await bundle(at.name), at.nth, at.grid), at.grid, p), edge: p.edge, all: p.all };
+}
 async function blended(area, kind, t, cells, { run, version }) {
-  const h = FC.span(run, t), files = await Promise.all(FC.PARTS[kind](h).map(async what => (await listing(version, area, run, what)).get(t)));
+  const h = FC.span(run, t), small = await little(area, kind, t, h, cells, run).catch(() => null); if (small) return small;
+  const files = await Promise.all(FC.PARTS[kind](h).map(async what => (await listing(version, area, run, what)).get(t)));
   if (files.some(f => !f)) return null;   // past the end of this forecast
-  const open = files.map(fileAt), grid = await open[0].header(), p = FC.places(area, grid, cells); if (!p.any) return null;
+  const open = files.map(fileAt), grid = await open[0].header(), p = placed(area, grid, cells); if (!p.any) return null;
   const got = await Promise.all(open.map((f, i) => FC.sample(f, p, kind === "wind" && i === 1))); return { values: FC.readBlend[kind](got, h), edge: p.edge, all: p.all };
 }
 const spans = layer => hold("times " + layer, async () => new Set(W.readTimes(await fetched(W.layerTimes(layer), "text"))));
 async function canadian(kind, t, v, cells, h) {
+  const at = FC.tinyAt(await index(), "canada", kind, t, h, runs.run), p = at && globalThis.DecompressionStream && placed("canada", at.grid, cells);
+  if (p && p.any && (p.all || FC.wideOf(cells) >= 5700)) try { return FC.tiny(kind, FC.unshrink(kind, await bundle(at.name), at.nth, at.grid), at.grid, p) } catch { }
   for (const layers of FC.CANADA[kind](h)) {
     if (!(await spans(layers[0])).has(t)) continue;
     return FC.readCanada[kind](await Promise.all(layers.map(async l => FC.whole(await fetched(FC.coverage(l, v, cells, t), "arrayBuffer")))), cells, h);
@@ -54,15 +80,16 @@ function arrows(x, cells, [speed, from], size, near) {
     const [ax, ay] = line[m - 1], [bx, by] = line[m], r = (3.1 + Math.min(2.6, mph / 14)) * big + more / 2; x.save(); x.translate(bx, by); x.rotate(Math.atan2(by - ay, bx - ax)); x.beginPath(); x.moveTo(r * 1.25, 0); x.lineTo(-r * .85, -r * .86); x.lineTo(-r * .4, 0); x.lineTo(-r * .85, r * .86); x.closePath(); x.fillStyle = `rgba(${color},${more ? .6 : strong})`; x.fill(); x.restore();
   }
 }
-const url = c => new Promise(r => c.toBlob(b => r(URL.createObjectURL(b)))), canvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
+const blob = c => new Promise(r => c.toBlob(r)), canvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
+let seen = {}; const placeOf = v => v.box.map(Math.round).join(), keyOf = (kind, t, v) => [kind, t, placeOf(v), runs.run].join();
 function frame(kind, t, v) {   // kept for the view, so that going back and playing again are quick
-  const key = [kind, t, v.box.map(Math.round), runs.run].join(); if (drawn.has(key)) return drawn.get(key);
+  const place = placeOf(v), key = keyOf(kind, t, v); if (drawn.has(key)) return drawn.get(key); if (place !== seen.place) { drawn.clear(); seen = { place, cells: FC.cellsOf(v, CELL) } }
   const made = (async () => {
-    const cells = FC.cellsOf(v, CELL), got = await numbers(kind, t, v, cells), small = canvas(cells.cols, cells.rows), x = small.getContext("2d"), image = x.createImageData(cells.cols, cells.rows);
+    const { cells } = seen, got = await numbers(kind, t, v, cells), small = canvas(cells.cols, cells.rows), x = small.getContext("2d"), image = x.createImageData(cells.cols, cells.rows);
     FC.paint(kind, got.values, image.data, W.SHADES, got.h); x.putImageData(image, 0, 0); let over = null;
     if (kind === "wind") { over = canvas(...v.size); arrows(over.getContext("2d"), cells, got.values, v.size, W.near(v)) }
-    if (got.failed) drawn.delete(key); return { ...got, small, over };
-  })(); made.catch(() => drawn.delete(key)); drawn.set(key, made); if (drawn.size > 40) drawn.delete(drawn.keys().next().value); return made;
+    if (got.failed) drawn.delete(key); const { values, ...rest } = got; return { ...rest, clear: kind === "smoke" && !values[0].some(n => n >= 3), small: await blob(small), over: over && await blob(over) };
+  })(); made.catch(() => drawn.delete(key)); drawn.set(key, made); if (drawn.size > 160) drawn.delete(drawn.keys().next().value); return made;
 }
 const when = t => new Date(t).toLocaleString([], { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" });
 function timeLabel() {
@@ -76,10 +103,10 @@ async function drawAhead() {
   const v = view(), wait = setTimeout(() => { if (mine === turnAhead) trouble("ahead", "Loading forecast…") }, 900);
   try {
     const got = await frame(kind, t, v); if (mine !== turnAhead) return;
-    const next = [picture(await url(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7, sky: .68, air: .55, smoke: .7 }[kind])]; if (got.over) next.push(picture(await url(got.over), v, "arrows", 1));
+    const next = [picture(URL.createObjectURL(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7, sky: .68, air: .55, smoke: .7 }[kind])]; if (got.over) next.push(picture(URL.createObjectURL(got.over), v, "arrows", 1));
     await Promise.all(next.map(p => p.ready)); if (mine !== turnAhead) { next.forEach(p => p.remove()); return }
     clearAhead(); shownAhead = next; next.forEach(p => p.setOpacity(p.wanted));
-    trouble("ahead", got.failed ? "Some of the forecast could not be loaded." : ""); if (kind === "smoke" && !got.none && !got.values[0].some(n => n >= 3)) $("ahnote").textContent = "No wildfire smoke here at this time."; if (got.none && !got.failed) $("ahnote").textContent = dusty(kind) ? "This forecast covers 3 days." : kind === "storm" ? "The thunderstorm forecast covers about 8 days." : "No forecast here for this time.";
+    trouble("ahead", got.failed ? "Some of the forecast could not be loaded." : ""); if (got.clear && !got.none) $("ahnote").textContent = "No wildfire smoke here at this time."; if (got.none && !got.failed) $("ahnote").textContent = dusty(kind) ? "This forecast covers 3 days." : kind === "storm" ? "The thunderstorm forecast covers about 8 days." : "No forecast here for this time.";
   } catch { if (mine === turnAhead) { clearAhead(); trouble("ahead", "The forecast could not be loaded.") } } finally { clearTimeout(wait) }
 }
 // The outlooks hold for a day each, from 12 to 12 UTC. Where two cover the same time, the later issue (the lower day) counts
@@ -114,14 +141,19 @@ async function startAhead() {
 }
 const go = i => { step = Math.min(hoursAhead.length - 1, Math.max(0, i)); drawAhead() };
 function aheadIcon() { $("ahplay").innerHTML = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="${playAhead ? ICON.stop : ICON.play}"/></svg>`; $("ahplay").setAttribute("aria-label", playAhead ? "Pause" : "Play") }
-function stopAhead() { clearTimeout(playAhead); playAhead = 0; aheadIcon() }
-function runAhead() {
-  playAhead = setTimeout(async () => {
-    const next = (step + 1) % hoursAhead.length; if (!vector()) { const v = view(); await Promise.race([frame(kindNow(), hoursAhead[next], v).catch(() => { }), new Promise(r => setTimeout(r, 8000))]); if (playAhead) for (const k of [2, 3]) if (hoursAhead[next + k - 1]) frame(kindNow(), hoursAhead[next + k - 1], v).catch(() => { }) }
-    if (!playAhead) return; go(next); runAhead();
-  }, step === hoursAhead.length - 1 ? 1500 : 650);
+let making = 0, tried = new Set();
+function stopAhead() { clearTimeout(playAhead); playAhead = 0; tried.clear(); aheadIcon() }
+function prepare() {   // while it plays, the next 8 steps are made ready, 3 at a time
+  if (!playAhead || vector() || !ahead()) return; const v = view(), kind = kindNow();
+  for (let k = 1; k <= 8 && making < 3; k++) { const t = hoursAhead[(step + k) % hoursAhead.length], key = keyOf(kind, t, v); if (drawn.has(key) || tried.has(key)) continue; tried.add(key); making++; frame(kind, t, v).catch(() => { }).finally(() => { making--; prepare() }) }
 }
-$("ahplay").onclick = () => { if (playAhead) return stopAhead(); if (!hoursAhead.length) return; runAhead(); aheadIcon() };
+function runAhead() {
+  const mine = playAhead = setTimeout(async () => {
+    const next = (step + 1) % hoursAhead.length; if (!vector()) { prepare(); await Promise.race([frame(kindNow(), hoursAhead[next], view()).catch(() => { }), new Promise(r => setTimeout(r, 8000))]) }
+    if (playAhead !== mine) return; go(next); runAhead(); prepare();
+  }, step === hoursAhead.length - 1 ? 1500 : vector() ? 650 : 400);
+}
+$("ahplay").onclick = () => { if (playAhead) return stopAhead(); if (!hoursAhead.length) return; runAhead(); prepare(); aheadIcon() };
 $("ahback").onclick = () => { stopAhead(); go(step - 1) }; $("ahnext").onclick = () => { stopAhead(); go(step + 1) }; let sliding; $("ahslide").oninput = () => { stopAhead(); step = +$("ahslide").value; timeLabel(); clearTimeout(sliding); sliding = setTimeout(drawAhead, 120) };
 
 // ---- One spot: right click or a long press; with a mouse, also a click while the forecast shows

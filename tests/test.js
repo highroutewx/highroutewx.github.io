@@ -159,6 +159,27 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
 { const M = 111319.49, view = { box: [-160 * M, 9e6, -120 * M, 9.4e6], size: [40, 4] }, grid = (west, cols, m) => ({ cols, rows: 4, v: new Float32Array(cols * 4).fill(m), at: [west * M, 9.4e6, M, 1e5] }), row = W.depthPicture([grid(-140, 20, .5), grid(-150, 30, .1)], view, [1, 12], ["#010203", "#040506"]), red = x => row[(40 + x) * 4];
   same([red(4), red(15), red(25), red(39), row[(40 + 25) * 4 + 3]], [0, 1, 4, 4, 165]); same([W.beyond(view), W.beyond({ box: [-110 * M, 4.5e6, -100 * M, 5e6] })], [true, false]);
   const south = W.depthPicture([grid(-140, 20, .5), grid(-150, 30, .1)].map(g => ({ ...g, at: [g.at[0], 5.4e6, M, 1e5] })), { ...view, box: [-160 * M, 5e6, -120 * M, 5.4e6] }, [1, 12], ["#010203", "#040506"]); same([south[(40 + 30) * 4], south[(40 + 36) * 4]], [4, 0]) }
+const later = [];   // tests that wait
+// ---- Small maps: what goes in comes out, by average, main kind and main direction; a step is found by its time and hours
+{
+  const cols = 7, rows = 4, size = cols * rows, grid = { cols: 3, rows: 2 }, fill = v => new Float32Array(size).fill(v), back = (kind, values) => F.unshrink(kind, Buffer.concat(F.shrink(kind, values, cols, rows)), 0, grid);
+  const rain = fill(2), kind = fill(0); for (let i = 0; i < 5; i++) kind[[0, 1, 2, 7, 8][i]] = 2; const [mm, type] = back("rain", [rain, kind]); near(mm[0], 2, .06); same([type[0], type[1]], [2, 0]);
+  same(back("rain", [fill(0), fill(0)])[0][0], 0); const half = fill(NaN); half[0] = 50; assert(Number.isNaN(back("temp", [half])[0][0]));   // mostly missing stays missing
+  const from = fill(350); for (let i = 0; i < size; i += 2) from[i] = 10; const [knots, way] = back("wind", [fill(20), from]); near(knots[3], 20, .5); assert(way[0] < 8 || way[0] > 352);   // around north, not south
+  near(back("temp", [fill(-12.4)])[0][5], -12, .5); near(back("sky", [fill(62)])[0][2], 62, 2); near(back("air", [fill(151)])[0][1], 151, 1.01);
+  const index = { v: 1, run: 0, areas: { conus: grid }, files: { "conus rain": [["a.gz", [[H, 1]]], ["b.gz", [[2 * H, 1], [42 * H, 6]]]] } };
+  same(F.tinyAt(index, "conus", "rain", 42 * H, 6, 6 * H), { name: "b.gz", nth: 1, grid }); same([F.tinyAt(index, "conus", "rain", 42 * H, 1, 0), F.tinyAt(index, "conus", "rain", H, 1, 12 * H), F.tinyAt(null, "conus", "rain", H, 1, 0), F.tinyAt(index, "alaska", "rain", H, 1, 0)], [null, null, null, null]);
+  const cell = F.flat({ cols: 10, rows: 10, flat: [-12e6, 5e6, 1e5, 1e5] }, { cols: 1, rows: 1, lons: [-11.75e6 / 6378137 * 180 / Math.PI], lats: [Math.atan(Math.sinh(4.85e6 / 6378137)) * 180 / Math.PI] }); near(cell.x[0], 2, .01); near(cell.y[0], 1, .01); assert(cell.all);
+}
+// A file of the blend: small ones come whole, once; tiles near each other come together; a tile that failed is asked again
+later.push(async () => {
+  const make = () => { const tiles = [0, 1, 2, 3].map(i => Int16Array.from({ length: 4 }, () => i * 10)), b = Buffer.alloc(4096), entries = [[256, 4], [257, 4], [258, 16], [259, 1], [317, 1], [322, 2], [323, 2], [339, 2]]; b.write("II"); b.writeUInt16LE(42, 2); b.writeUInt32LE(8, 4); b.writeUInt16LE(entries.length + 2, 8); let p = 10; for (const [t, v] of entries) { b.writeUInt16LE(t, p); b.writeUInt16LE(3, p + 2); b.writeUInt32LE(1, p + 4); b.writeUInt16LE(v, p + 8); p += 12 } for (const [t, at] of [[324, 400], [325, 420]]) { b.writeUInt16LE(t, p); b.writeUInt16LE(4, p + 2); b.writeUInt32LE(4, p + 4); b.writeUInt32LE(at, p + 8); p += 12 } tiles.forEach((v, i) => { b.writeUInt32LE(1000 + i * 8, 400 + i * 4); b.writeUInt32LE(8, 420 + i * 4); Buffer.from(v.buffer).copy(b, 1000 + i * 8) }); return b.buffer.slice(b.byteOffset, b.byteOffset + b.length) }, file = make();
+  let asked = []; const get = async (u, a, b) => { asked.push([a, b]); return file.slice(a, b + 1) }, all = async f => [...(await f.need([0, 3])).entries()].map(([i, v]) => [i, v[0]]);
+  const small = F.open("u", get, 4096); same(await all(small), [[0, 0], [3, 30]]); same((await small.need([1])).get(1)[0], 10); same(asked, [[0, 4095]]); same(small.held, 3);
+  asked = []; const large = F.open("u", get); await all(large); same(asked, [[0, 16383], [1000, 1031]]);
+  let bad = true; const shaky = F.open("u", get, 4096, async (h, b) => { if (bad) throw Error("x"); return F.block(h, b) }); await assert.rejects(shaky.need([0])); bad = false; await new Promise(r => setTimeout(r)); same((await shaky.need([0])).get(0)[0], 0);
+});
+
 // ---- Hazards: avalanche zones and forecasts, terrain with known slopes, and periods of danger
 (0, eval)(fs.readFileSync(path.join(__dirname, "../hazard.js"), "utf8"));
 {
@@ -214,7 +235,12 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
 
 // ---- Snapping by the tap: a leg follows the trail only when both ends are near it
 (async () => {
+  for (const test of later) await test();
   const S = trails.SIDE, X = 3400, Y = 6200, ox = X * S, oy = Y * S, unitM = trails.length([[ox, oy + 2000], [ox + 1, oy + 2000]]), load = async (x, y) => x === X && y === Y ? [{ kind: "path", slow: 1, level: 0, points: [ox + 100, oy + 2000, ox + 2000, oy + 2000, ox + 2000, oy + 500, ox + 4000, oy + 500] }] : [], p = (x, y) => trails.place([ox + x, oy + y]), off = m => m / unitM;
+  {   // motorized trails: a trail along one is found, one that only crosses it is not
+    const S14 = 2 ** 14 * S, ll = (x, y) => [x / S14 * 360 - 180, Math.atan(Math.sinh(Math.PI * (1 - 2 * y / S14))) * 180 / Math.PI], net = trails.motorNet([{ features: [{ geometry: { type: "LineString", coordinates: [ll(ox + 100, oy + 900), ll(ox + 3000, oy + 900)] } }, { geometry: null }] }]);
+    same([trails.motored([ox + 200, oy + 920, ox + 2500, oy + 930], net), trails.motored([ox + 1000, oy + 100, ox + 1000, oy + 1800], net), trails.motored([ox + 200, oy + 1100, ox + 2500, oy + 1100], net), trails.motored([(ox + 200) / 4, (oy + 920) / 4, (ox + 2500) / 4, (oy + 930) / 4], net, 4), trails.motored([1, 1, 2, 2], new Map())], [true, false, false, true, false]); assert.throws(() => trails.motorNet([{ error: {} }]));
+  }
   const on = await trails.leg(p(500, 2000), p(3500, 500 + off(10)), load, 20); same([on.why, on.points.length > 3], [undefined, true]);
   const out = await trails.leg(p(500, 2000 + off(5)), p(1500, 2000 + off(60)), load, 20); same([out.why, !!out.start, out.end], ["none", true, null]);
   const back = await trails.leg(p(1500, 2000 + off(60)), p(1800, 2000 + off(5)), load, 20); same([back.why, back.start, !!back.end], ["none", null, true]);
