@@ -367,7 +367,7 @@ async function drawStreams() {
   trouble("streams", got.some(g => g.status === "rejected") ? "Some stream gauges could not be loaded." : ""); place();
 }
 const drawReports = () => { drawStations(); drawSnow(); drawStreams() };
-const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, (innerWidth < 761 ? 112 : 80) + (globalThis.above ?? 0)], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
+const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + ($("ways").open ? $("ways").offsetWidth + 12 : 0) + 24 : 12, (innerWidth < 761 ? 112 : 80) + (globalThis.above ?? 0)], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
   tap++;
   const u = W.units(set.metric), rows = [], add = (a, b) => rows.push(el("dt", { textContent: a }), el("dd", { textContent: b })), title = el("h2", { textContent: s.name || s.id });
