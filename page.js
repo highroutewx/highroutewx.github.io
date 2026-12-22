@@ -9,7 +9,11 @@ for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const looping = () => live("radar") || live("satellite");   // they share the clock and the player
 const keep = () => { try { localStorage.setItem("highroute", JSON.stringify(set)) } catch { } };
-const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]() };
+const fetched = async (url, kind = "json", again = true) => {   // a request that fails for a moment is made once more
+  let r; try { r = await fetch(url, { signal: AbortSignal.timeout(25000) }) } catch (e) { if (!again || e.name === "TimeoutError" || offline.off()) throw e }
+  if (again && !offline.off() && (!r || r.status === 429 || r.status >= 500)) { await new Promise(f => setTimeout(f, 1500)); return fetched(url, kind, false) }
+  if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]()
+};
 
 const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 16, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);

@@ -83,7 +83,9 @@ page("""(()=>{const d=new Date();d.setDate(d.getDate()+1);d.setHours(8,0,0,0);co
 OPEN = "(()=>{const b=[...document.querySelectorAll('#plan button')].find(b=>b.textContent==='Forecast');b?.click();return !!b})()"
 READY = "/On the way/.test(document.getElementById('trip').textContent)&&!/Working out/.test(document.getElementById('trip').textContent)"
 WORDS = "JSON.stringify([...document.querySelectorAll('#trip .wx, #trip .risk, #trip .alert summary')].map(e=>e.textContent))"
-check("the route opens", page(OPEN) is True and until(READY, 60)); time.sleep(5); look("route"); online = page(WORDS)
+opened = page(OPEN) is True and until(READY, 60)
+if not opened: print("the weather service did not answer, trying again:", page("(()=>{const b=[...document.querySelectorAll('#trip button')].find(b=>b.textContent==='Try again');b?.click();return !!b})()")); opened = until(READY, 60)
+check("the route opens", opened); time.sleep(5); look("route"); online = page(WORDS)
 page("document.querySelector('#trip .keeping button').click()", True); begun = time.time()
 check("the route is saved", until(f"(()=>{{const s={KEPT};return s.doing===null&&['trip-trial1','map-base','map-roads-r-trial1','map-terrain-r-trial1'].every(n=>s.sets[n]?.at&&!s.sets[n].trouble)}})()", 240), f"{time.time()-begun:.0f} s {page('HighRouteApp.kept()')}")
 time.sleep(4); look("saved"); print(page("document.querySelector('#trip .keeping').textContent"))
