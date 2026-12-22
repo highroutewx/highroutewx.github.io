@@ -16,7 +16,7 @@ const fetched = async (url, kind = "json", again = true) => {   // a request tha
   if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]()
 };
 
-const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 16, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
+const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 18, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);
 map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; map.createPane("air").style.cssText = "z-index:288;pointer-events:none"; map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";
 ["recent", "depth", "cover", "warnings", "radar", "lightning"].forEach((p, i) => { map.createPane(p).style.cssText = `z-index:${290 + i * 10};pointer-events:none` });
@@ -179,7 +179,7 @@ const Squares = L.GridLayer.extend({
 });
 function snowTiles(hours, end) {
   if (snowing?.options.hours === hours && snowing.options.end === end && !snowing.bad) return;
-  snowing?.remove(); const layer = snowing = new Squares({ hours, end, pane: "recent", opacity: .9, minZoom: 3, maxZoom: 16, maxNativeZoom: W.snow.zoom });
+  snowing?.remove(); const layer = snowing = new Squares({ hours, end, pane: "recent", opacity: .9, minZoom: 3, maxZoom: 18, maxNativeZoom: W.snow.zoom });
   layer.on("tileerror", () => { layer.bad = true; if (snowing === layer) trouble("snow", "Some snowfall could not be loaded.") }); layer.addTo(map);
 }
 function recent() {
@@ -196,7 +196,7 @@ let deepLook = null, deepTiles = null;
 const snowInfo = () => hold("snow", async () => { const i = await fetched(W.snow.info); if (!i.past?.days.includes(1)) throw Error("no snow"); return i });
 const drawDepth = still("depth", "depth", .9, async v => {
   const info = await snowInfo(); if (!live("depth")) return []; deepLook = info; depthKey();
-  if (!info.depth) throw Error("no depth"); if (deepTiles?.options.end !== info.depth || deepTiles.bad) { deepTiles?.remove(); trouble("deep"); const layer = deepTiles = new Squares({ hours: "depth", end: info.depth, pane: "depth", opacity: .9, minZoom: 3, maxZoom: 16, maxNativeZoom: W.snow.zoom }); layer.on("tileerror", () => { layer.bad = true; if (deepTiles === layer) trouble("deep", WHAT.depth) }); layer.addTo(map) }
+  if (!info.depth) throw Error("no depth"); if (deepTiles?.options.end !== info.depth || deepTiles.bad) { deepTiles?.remove(); trouble("deep"); const layer = deepTiles = new Squares({ hours: "depth", end: info.depth, pane: "depth", opacity: .9, minZoom: 3, maxZoom: 18, maxNativeZoom: W.snow.zoom }); layer.on("tileerror", () => { layer.bad = true; if (deepTiles === layer) trouble("deep", WHAT.depth) }); layer.addTo(map) }
   if (!W.beyond(v)) return []; const grids = await Promise.all(W.depthCoverages(v).map(async u => forecast.whole(await kept(u + "&at=" + Math.floor(Date.now() / 36e5), () => fetched(u, "arrayBuffer"))))); if (!live("depth")) return [];
   const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }); c.getContext("2d").putImageData(new ImageData(W.depthPicture(grids, v, info.bands, info.colors), ...v.size), 0, 0); return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
 });
@@ -359,9 +359,11 @@ function readSquare(id) {
 }
 async function drawStreams() {
   const mine = ++askedFor.streams; if (!live("streams")) { reports.streams = []; trouble("streams"); return place() }
-  if (map.getZoom() < 8) { reports.streams = []; trouble("streams", "Zoom in to see stream gauges."); return place() }
-  const b = map.getBounds(), got = await Promise.allSettled(gauges.squares([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()]).map(readSquare)); if (mine !== askedFor.streams) return;
-  const level = s => gauges.FLOOD.findIndex(([k]) => k === s.flood); reports.streams = got.flatMap(g => g.value ?? []).sort((x, y) => level(y) - level(x) || (y.flow ?? 0) - (x.flow ?? 0));   // floods first, then the largest
+  const zoom = map.getZoom(), [sizes, zeros] = await hold("rivers", async () => { const a = await fetched("rivers.json"); return [gauges.readSizes(a), a.zero ?? {}] }).catch(() => [null, {}]); if (mine !== askedFor.streams) return;
+  if (!sizes && zoom < 8) { reports.streams = []; trouble("streams", "Zoom in to see stream gauges."); return place() }
+  const b = map.getBounds(), got = await Promise.allSettled(gauges.asked([b.getWest(), b.getSouth(), b.getEast(), b.getNorth()], zoom, sizes).map(readSquare)); if (mine !== askedFor.streams) return;
+  // The larger the river, the earlier its gauges appear; those in flood from zoom 8 on. Floods go first, then the largest rivers
+  const level = s => gauges.FLOOD.findIndex(([k]) => k === s.flood), from = s => sizes ? gauges.fromZoom(sizes, s.id) : 0; reports.streams = got.flatMap(g => g.value ?? []).map(s => gauges.fromZero(s, zeros[s.id])).filter(s => zoom >= from(s) || s.flood && zoom >= 8).sort((x, y) => level(y) - level(x) || from(x) - from(y) || (y.flow ?? 0) - (x.flow ?? 0));
   trouble("streams", got.some(g => g.status === "rejected") ? "Some stream gauges could not be loaded." : ""); place();
 }
 const drawReports = () => { drawStations(); drawSnow(); drawStreams() };
@@ -375,15 +377,15 @@ function station(s) {
 }
 
 // ---- The plot of a snow site or a stream gauge: what was measured, what is forecast (dashed) and the flood stages near them
-function plotted({ was, next = [], stages = [], least, floor = -Infinity, say }) {
+function plotted({ was, next = [], stages = [], least, floor = -Infinity, base = null, ladder = false, say }) {   // base: where the graph begins, if not near its lowest value; ladder: all stages, not only the next one above
   const { svg } = window.shared, W_ = 300, H = 150, left = 34, right = 6, top = 8, foot = 18, all = [...was, ...next], vals = all.map(p => p[1]), high = Math.max(...vals), above = stages.find(s => s.at > high);
-  const shown = stages.filter(s => s.at <= high || s === above); let lo = Math.min(...vals), hi = Math.max(high, ...shown.map(s => s.at)); const pad = Math.max((hi - lo) * .08, (least - (hi - lo)) / 2, 0); lo = Math.max(floor, lo - pad); hi += pad; if (hi - lo < least) hi = lo + least;
+  const shown = stages.filter(s => ladder || s.at <= high || s === above); let lo = Math.min(...vals), hi = Math.max(high, ...shown.map(s => s.at)); const pad = Math.max((hi - lo) * .08, (least - (hi - lo)) / 2, 0); lo = base ?? Math.max(floor, lo - pad); hi += pad; if (hi - lo < least) hi = lo + least;
   const t0 = all[0][0], t1 = Math.max(all.at(-1)[0], t0 + 36e5), x = t => left + (t - t0) / (t1 - t0) * (W_ - left - right), y = v => H - foot - (v - lo) / (hi - lo) * (H - foot - top), box = svg("svg", { viewBox: `0 0 ${W_} ${H}`, role: "img" }), text = (x, y, s, at = {}) => { const e = svg("text", { x, y, ...at }); e.textContent = s; return e };
   const rough = (hi - lo) / 4, ten = 10 ** Math.floor(Math.log10(rough)), step = [1, 2, 5, 10].map(k => k * ten).find(k => k >= rough * .999);
   for (let k = Math.ceil(lo / step - 1e-9); k * step <= hi; k++) { const v = k * step; box.append(svg("line", { x1: left, x2: W_ - right, y1: y(v), y2: y(v), class: "grid" }), text(left - 4, y(v) + 3, +v.toFixed(3), { "text-anchor": "end" })) }
   const days = (t1 - t0) / 864e5, every = days > 9 ? 2 : 1, d = new Date(t0); d.setHours(24, 0, 0, 0);
   for (let i = 0; +d < t1; d.setDate(d.getDate() + 1), i++) { box.append(svg("line", { x1: x(+d), x2: x(+d), y1: top, y2: H - foot, class: "grid" })); if (i % every === 0 && x(+d) < W_ - 26) box.append(text(x(+d) + 2, H - 5, d.toLocaleDateString([], { weekday: "short" }))) }
-  for (const s of shown) box.append(svg("line", { x1: left, x2: W_ - right, y1: y(s.at), y2: y(s.at), stroke: s.color, "stroke-width": 1.4 }), text(left + 3, y(s.at) - 3, s.name));
+  let named = Infinity; for (const s of [...shown].sort((a, b) => a.at - b.at)) { box.append(svg("line", { x1: left, x2: W_ - right, y1: y(s.at), y2: y(s.at), stroke: s.color, "stroke-width": 1.4 })); if (named - y(s.at) >= 10) { box.append(text(left + 3, y(s.at) - 3, s.name)); named = y(s.at) } }
   const path = (line, gap) => line.map(([t, v], i) => `${i && t - line[i - 1][0] <= gap ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`).join("");
   if (next.length) box.append(svg("path", { d: path(was.length ? [was.at(-1), ...next] : next, 864e5), class: "level ahead" }), svg("line", { x1: x(Date.now()), x2: x(Date.now()), y1: top, y2: H - foot, class: "mark", "stroke-dasharray": "2 3" }));
   box.append(svg("path", { d: path(was, 12 * 36e5), class: "level" }));
@@ -408,11 +410,12 @@ function snowSite(s) {
 }
 function stream(s) {
   const what = s.level !== null ? "level" : "flow", say = kind => v => wet(v, kind).join(" "), f = gauges.FLOOD.find(([k]) => k === s.flood);
-  opened(s, say(what)(s[what]), f ? [el("div", { textContent: f[1] })] : [], () => hold(`stream ${s.id}`, async () => gauges.readFlow(await Promise.all(gauges.flowUrls(s).map((q, i) => i ? fetched(q).catch(() => null) : fetched(q))), s.stages)).then(r => {
-    const k = r.what === "level" ? set.meters ? .3048 : 1 : set.meters ? .0283168 : 1, of = l => l.map(([t, v]) => [t, v * k]), tell = say(r.what), day = gauges.change(r.was, 24), peak = r.next.length ? r.next.reduce((a, b) => b[1] > a[1] ? b : a) : null, size = Math.max(0, ...r.was.map(p => p[1])), later = peak && r.stages.findLast(q => peak[1] >= q.at);
-    return [r.was.length + r.next.length > 1 ? plotted({ was: of(r.was), next: of(r.next), stages: r.stages.map(q => ({ ...q, at: q.at * k })), least: r.what === "level" ? .5 * k : Math.max(size * .1, 1) * k, floor: r.what === "flow" ? 0 : -Infinity, say: v => tell(v / k) }) : el("p", { className: "soft", textContent: "No readings in the last 5 days." }),
+  opened(s, say(what)(s[what]), f ? [el("div", { textContent: f[1] })] : [], () => hold(`stream ${s.id}`, async () => gauges.readFlow(await Promise.all(gauges.flowUrls(s).map((q, i) => i ? fetched(q).catch(() => null) : fetched(q))), s.zero === undefined ? s.stages : s.stages?.map(v => v === null ? null : v + s.zero))).then(r => {
+    if (s.zero !== undefined && r.what === "level") r = gauges.lower(r, s.zero);
+    const k = r.what === "level" ? set.meters ? .3048 : 1 : set.meters ? .0283168 : 1, of = l => l.map(([t, v]) => [t, v * k]), tell = say(r.what), day = gauges.change(r.was, 24), peak = r.next.length ? r.next.reduce((a, b) => b[1] > a[1] ? b : a) : null, size = Math.max(0, ...r.was.map(p => p[1])), later = peak && r.stages.findLast(q => peak[1] >= q.at), all = [...r.was, ...r.next].map(p => p[1]), from = gauges.bottom(r.what, Math.min(...all), Math.max(...all, ...r.stages.map(q => q.at)));
+    return [r.was.length + r.next.length > 1 ? plotted({ was: of(r.was), next: of(r.next), stages: r.stages.map(q => ({ ...q, at: q.at * k })), least: r.what === "level" ? .5 * k : Math.max(size * .1, 1) * k, ladder: r.what === "level", base: from === null ? null : from * k, say: v => tell(v / k) }) : el("p", { className: "soft", textContent: "No readings in the last 5 days." }),
       facts([what === "level" && s.flow !== null && ["Flow", say("flow")(s.flow)], day !== null && ["Last 24 hours", signed(day, tell)], peak && ["Forecast high", `${tell(peak[1])}, ${new Date(peak[0]).toLocaleString([], { weekday: "short", hour: "numeric" })}${later ? ` (${later.name.toLowerCase()})` : ""}`], ...r.stages.map(q => [q.name, tell(q.at)])]),
-      el("p", { className: "soft" }, `${r.what === "level" ? "Height at the gauge, not the depth of the water" : "Flow"}. Reported at ${clock(s.time)}. `, el("a", { href: gauges.flowPage(s), target: "_blank", rel: "noopener", textContent: s.land === "US" ? "NOAA's page" : "Canada's page" }))];
+      el("p", { className: "soft" }, `${r.what !== "level" ? "Flow" : s.zero === undefined ? "Height at the gauge, not the depth of the water" : s.land === "US" ? `Height above the gauge's zero, which is at ${say("level")(s.zero)} elevation. Not the depth of the water` : "Height above the lowest level on record. Not the depth of the water"}. Reported at ${clock(s.time)}. `, el("a", { href: gauges.flowPage(s), target: "_blank", rel: "noopener", textContent: s.land === "US" ? "NOAA's page" : "Canada's page" }))];
   }));
 }
 

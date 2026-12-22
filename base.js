@@ -1,10 +1,10 @@
 // What lies under the weather: the base maps and their menu, and roads, names and contour lines over the pictures. The same choices as in Snow Stake
 "use strict";
 (() => {
-const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 16, ...more });
+const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 18, maxNativeZoom: 16, ...more });   // the map zooms in further than the pictures go: there they are enlarged
 for (const k of ["features", "contours", "paths"]) if (set[k] === undefined) set[k] = true;
 const BASE = {
-  terrain: ["Terrain", () => [sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })]],
+  terrain: ["Terrain", () => [sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", maxNativeZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })]],
   usgs: ["USGS topo", () => [sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })]],
   photo: ["Satellite", () => [sheet("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", { maxNativeZoom: 15, attribution: '<a href="https://cloudless.eox.at">EOxCloudless</a> by EOX (Copernicus Sentinel data 2016)' }),
     sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", { zIndex: 2, minZoom: 10, bounds: [[24, -125], [49.4, -66.5]], attribution: "USGS The National Map" })]],
@@ -57,7 +57,7 @@ const nets = new Map(), motors = (x, y) => {
 const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
   const sharp = Math.min(3, devicePixelRatio || 1), c = el("canvas", { width: 256 * sharp, height: 256 * sharp }), up = 2 ** Math.max(0, z - 14), tx = Math.floor(x / up), ty = Math.floor(y / up);
   walks(Math.min(z, 14), tx, ty).then(all => { const draw = net => {
-    const motor = t => t.kind === "track" || !!net && trail(t) && trails.motored(t.points, net, 2 ** (14 - Math.min(z, 14))), g = c.getContext("2d"), k = 256 * up / trails.SIDE, grow = z < 13 ? .7 : z < 14 ? .85 : z < 15 ? 1 : z < 16 ? 1.3 : 1.7, shape = list => { const p = new Path2D(); for (const { points: q } of list) for (let i = 0; i < q.length; i += 2) p[i ? "lineTo" : "moveTo"]((q[i] - tx * trails.SIDE) * k, (q[i + 1] - ty * trails.SIDE) * k); return p };
+    const motor = t => t.kind === "track" || !!net && trail(t) && trails.motored(t.points, net, 2 ** (14 - Math.min(z, 14))), g = c.getContext("2d"), k = 256 * up / trails.SIDE, grow = z < 13 ? .7 : z < 14 ? .85 : z < 15 ? 1 : z < 16 ? 1.3 : z < 17 ? 1.7 : 2.1, shape = list => { const p = new Path2D(); for (const { points: q } of list) for (let i = 0; i < q.length; i += 2) p[i ? "lineTo" : "moveTo"]((q[i] - tx * trails.SIDE) * k, (q[i + 1] - ty * trails.SIDE) * k); return p };
     const line = (p, color, width, alpha = 1) => { g.strokeStyle = color; g.lineWidth = width; g.globalAlpha = alpha; g.stroke(p) };
     g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.clearRect(0, 0, c.width, c.height); g.setLineDash([]); g.scale(sharp, sharp); g.translate((tx * up - x) * 256, (ty * up - y) * 256); g.lineJoin = g.lineCap = "round";
     if (this.options.roads) {   // only the edges: the middle stays the map's own, with the names on it

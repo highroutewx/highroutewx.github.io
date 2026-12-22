@@ -28,7 +28,18 @@
     const out = [], each = (land, size, fits) => { for (let x = Math.floor(west / size) * size; x < east; x += size) for (let y = Math.floor(south / size) * size; y < north; y += size) if (x >= -180 && x < -52 && y >= 16 && y < 84 && fits(x, y)) out.push(`${land} ${x} ${y}`) };
     each("US", 4, (x, y) => y < 50 || x < -129); each("CA", 2, (x, y) => y >= 40 && x >= -142); return out;
   }
+  // rivers.json: the gauges by the size of their river, the largest first (tests/rivers.py). Each size appears from a zoom on, and the rest, on small streams or of unknown size, last
+  const FROM = [0, 6, 7, 8, 9], REST = 10, SQUARES = 7;
+  const readSizes = a => { const of = new Map(); for (const land of ["US", "CA"]) a[land].forEach((ids, k) => { for (const id of ids.split(" ")) if (id) of.set(id, k) }); return of };
+  const fromZoom = (sizes, id) => FROM[sizes.get(id)] ?? REST;
+  // What to ask for: everything in some squares, or zoomed out only the large rivers' gauges, by name
+  function asked(box, zoom, sizes) {
+    if (zoom >= SQUARES || !sizes) return squares(box); const out = [];
+    for (const [land, fits, most] of [["US", id => id.length === 5, 150], ["CA", id => id.length !== 5, 100]]) FROM.forEach((z, k) => { if (z > zoom) return; const ids = [...sizes].filter(([id, n]) => n === k && fits(id)).map(([id]) => id); for (let i = 0; i < ids.length; i += most) out.push(`${land}: ${ids.slice(i, i + most).join()}`) });
+    return out;
+  }
   function squareUrl(id, now = Date.now()) {
+    const named = /^(US|CA): (.+)$/.exec(id); if (named) return named[1] === "US" ? LIST.replace("where=1%3D1&geometryType=esriGeometryEnvelope&inSR=4326", `where=gaugelid%20IN%20(${named[2].split(",").map(i => `%27${i}%27`).join()})`) : `${ECCC}&STATION_NUMBER=${named[2].replaceAll(",", "%7C")}&datetime=${iso(now - 3 * HOUR)}/..&properties=STATION_NUMBER,STATION_NAME,DATETIME,LEVEL,DISCHARGE&limit=10000`;
     const [land, x, y] = id.split(" "), size = land === "US" ? 4 : 2, box = `${x},${y},${+x + size},${+y + size}`;
     return land === "US" ? `${LIST}&geometry=${box}` : `${ECCC}&bbox=${box}&datetime=${iso(now - 3 * HOUR)}/..&properties=STATION_NUMBER,STATION_NAME,DATETIME,LEVEL,DISCHARGE&limit=10000`;
   }
@@ -40,7 +51,7 @@
       if (p.gaugelid) {
         if (!geometry || /INACTIVE|\btide ga/i.test(p.location + p.waterbody) || /out_of_service|obs_not_current/.test(p.status)) continue;
         const time = Date.parse(p.obstime.replace(" ", "T") + "Z"), v = both({ primary: p.observed, secondary: p.secvalue }, p.units, p.secunit); if (!(now - time < 24 * HOUR) || v.level === null && v.flow === null) continue;
-        out.set(p.gaugelid, { id: p.gaugelid, land: "US", name: tidy([p.waterbody, p.location].filter((s, i, l) => s && !(i === 0 && l[1]?.startsWith(s))).join(", ")), lat: geometry.coordinates[1], lon: geometry.coordinates[0], time, ...v, flood: FLOOD.some(([k]) => k === p.status) ? p.status : null, stages: p.units === "ft" ? [p.action, p.flood, p.moderate, p.major].map(real) : null });
+        out.set(p.gaugelid, { id: p.gaugelid, land: "US", name: tidy([p.waterbody, p.location].filter((s, i, l) => s && !(i === 0 && l[1]?.startsWith(s))).join(", ").replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, "&")), lat: geometry.coordinates[1], lon: geometry.coordinates[0], time, ...v, flood: FLOOD.some(([k]) => k === p.status) ? p.status : null, stages: p.units === "ft" ? [p.action, p.flood, p.moderate, p.major].map(real) : null });
         continue;
       }
       const time = Date.parse(p.DATETIME), level = real(p.LEVEL), flow = real(p.DISCHARGE); if (!geometry || level === null && flow === null || out.get(p.STATION_NUMBER)?.time >= time) continue;
@@ -61,5 +72,13 @@
   }
   // How much a line rose or fell in its last hours, or null when it does not go back that far
   const change = (line, hours) => { const end = line.at(-1), from = end && line.findLast(([t]) => t <= end[0] - hours * HOUR); return from && end[0] - from[0] < (hours + 6) * HOUR ? end[1] - from[1] : null };
-  root.gauges = { SNOW, readSnow, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
+  // rivers.json also has the zero of gauges that count from there (tests/zeros.py): heights and flood stages are given from it. Not where it does not fit the reading, as when a gauge changed how it counts
+  function fromZero(s, zero) {
+    if (zero === undefined || s.level === null || s.level < zero - 5 || s.level > zero + 150) return s;
+    return { ...s, zero, level: s.level - zero, stages: s.stages && s.stages.map(v => v > zero ? v - zero : null) };
+  }
+  const lower = (r, zero) => { const l = line => line.map(([t, v]) => [t, v - zero]); return { ...r, was: l(r.was), next: l(r.next), stages: r.stages.map(q => ({ ...q, at: q.at - zero })).filter(q => q.at > 0) } };
+  // Where a graph of the water begins: at 0, so that the flood stages show how high it is. Some gauges give their height above the sea or another far point: from 0, nothing would be seen to change
+  const bottom = (what, low, high) => what === "level" && (low > 100 && high - low < high * .25) ? null : Math.min(0, low);
+  root.gauges = { fromZero, lower, readSizes, fromZoom, asked, bottom, SNOW, readSnow, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
 })(globalThis);
