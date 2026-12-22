@@ -10,7 +10,7 @@ const BASE = {
     sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", { zIndex: 2, minZoom: 10, bounds: [[24, -125], [49.4, -66.5]], attribution: "USGS The National Map" })]],
   snow: ["Recent snow cover", () => []] };
 if (!BASE[set.base]) set.base = "terrain";
-const pictures = () => set.base === "photo" || set.base === "snow", ground = L.layerGroup().addTo(map);
+const pictures = () => !offline.off() && (set.base === "photo" || set.base === "snow"), ground = L.layerGroup().addTo(map);
 
 // ---- Recent pictures: Sentinel-2 passes with little cloud in the 45 days up to the chosen one, newest first, over NASA's daily picture
 const day = el("select"), dayNote = el("p", { className: "soft", role: "status" }), dayRow = el("div", { className: "row" }, el("label", {}, "Up to ", day), dayNote);
@@ -56,14 +56,23 @@ const tops = () => Object.keys(TOPS).forEach(top);
 
 // ---- Lines between states, provinces and countries on the terrain map, up to the zoom where it has clear ones of its own. borders.json: steps in 1/1000 degree
 let borders = null; map.createPane("borders").style.cssText = "z-index:345;pointer-events:none";
-function lines() { if (borders) map.getZoom() < 10 && set.base === "terrain" ? borders.addTo(map) : borders.remove() }
+function lines() { if (borders) map.getZoom() < 10 && (set.base === "terrain" || offline.off()) ? borders.addTo(map) : borders.remove() }
 fetched("borders.json").then(all => {
   const renderer = L.canvas({ pane: "borders", padding: .3 }), path = flat => { const p = []; let x = 0, y = 0; for (let i = 0; i < flat.length; i += 2) p.push([(y += flat[i + 1]) / 1000, (x += flat[i]) / 1000]); return p };
   const draw = (list, ...looks) => looks.map(look => L.polyline(list.map(path), { renderer, interactive: false, smoothFactor: 1.2, lineJoin: "round", ...look }));
   borders = L.layerGroup([...draw(all.states, { color: "#04130c", weight: 3, opacity: .6 }, { color: "#fff", weight: 1.2, opacity: .95 }), ...draw(all.countries, { color: "#04130c", weight: 4.2, opacity: .6 }, { color: "#fff", weight: 2, opacity: 1 })]); lines();
 }).catch(() => { });
 
+// Without a connection: the base map that the Android app keeps (offline.js), if there is one
+map.createPane("kept").style.cssText = "z-index:201;pointer-events:none"; let stored = null, making = null, storedAs = ""; const STORED = `${TOPS.features.credit}. ${TOPS.contours.credit}`;
+async function keptMap() {
+  const on = () => offline.off() && offline.state().sets?.["map-base"]?.at, unit = set.meters ? "m" : "ft"; if (!on() || storedAs !== unit) { stored?.remove(); map.attributionControl.removeAttribution(STORED); if (storedAs !== unit) stored = making = null } if (!on()) return;
+  const mine = making ??= drawing().then(() => featureLayer.feet("kept", unit, true)); storedAs = unit; let layer; try { layer = await mine } catch { if (making === mine) making = null; return } if (making !== mine) return; stored = layer; if (on() && !map.hasLayer(stored)) { stored.addTo(map); map.attributionControl.addAttribution(STORED) }
+}
+document.addEventListener("connection", base); document.addEventListener("units", keptMap);
+
 function base() {
+  keptMap(); if (offline.off()) { dayRow.hidden = shot.hidden = true; asked++; dateAsked++; ground.clearLayers(); lines(); tops(); return }
   dayRow.hidden = set.base !== "snow"; if (set.base === "snow") recentPictures(); else { asked++; dateAsked++; shot.hidden = true; ground.clearLayers(); BASE[set.base][1]().forEach(l => ground.addLayer(l)) }
   lines(); tops();
 }

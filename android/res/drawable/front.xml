@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The mountain of icon.svg, in the middle of the 108 wide drawing of which phones show about 72 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+  <path android:pathData="M29.6,71.1 L46.2,41 L53.5,52.4 L61.8,31.6 L75.3,71.1 Z">
+    <aapt:attr name="android:fillColor">
+      <gradient android:type="linear" android:startX="29" android:startY="31" android:endX="75" android:endY="71" android:startColor="#3fdc97" android:endColor="#8fe36b"/>
+    </aapt:attr>
+  </path>
+</vector>

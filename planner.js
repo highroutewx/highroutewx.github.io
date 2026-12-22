@@ -10,9 +10,10 @@ const LEFT = "highroute-routes", newId = () => Math.random().toString(36).slice(
 const blank = () => ({ id: newId(), name: "", type: route?.type ?? "hike", pace: route?.pace ?? "normal", start: soon(), points: [] });
 let route = null, book = (() => { try { const a = JSON.parse(localStorage.getItem(LEFT)); return Array.isArray(a?.routes) ? a : null } catch { return null } })() ?? { open: null, routes: [] };
 route = book.routes.find(r => r.id === book.open) ?? blank();
+const digits = (k, v) => typeof v === "number" && !Number.isInteger(v) ? +v.toFixed(5) : v;
 function store() {
   const i = book.routes.findIndex(r => r.id === route.id); if (route.points.length > 1) i < 0 ? book.routes.unshift(route) : book.routes[i] = route; else if (i >= 0 && !route.points.length) book.routes.splice(i, 1); book.open = route.id;
-  try { localStorage.setItem(LEFT, JSON.stringify(book, (k, v) => typeof v === "number" && !Number.isInteger(v) ? +v.toFixed(5) : v)); trouble("store") } catch { trouble("store", "This route could not be saved: the browser's storage is full.") }
+  try { localStorage.setItem(LEFT, JSON.stringify(book, digits)); trouble("store") } catch { trouble("store", "This route could not be saved: the browser's storage is full.") }
 }
 let past = [], drawing = false, more = false; if (set.snap === undefined) set.snap = true;
 function change(points, undoable = true) { if (undoable) { past.push(route.points); if (past.length > 60) past.shift() } route = { ...route, points }; store(); paint(); work() }
@@ -118,32 +119,38 @@ async function heights(list) {
 let land = null, turnLand = 0, risks = null, list = null, plan = null, weatherAt = null, turnPlan = 0, turnSky = 0, wake, skyState = "";
 async function work() {
   const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = land = null; trouble("heights"); return show() }
-  const next = P.samples(route.points, P.spacing(route.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = land = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
+  const rough = JSON.parse(JSON.stringify(route.points, digits)), next = P.samples(rough, P.spacing(rough.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = land = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
   if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { land = null; ++turnLand; if (list) show(); const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = land = null }
-  list = next; timing(); sky(); study();
+  list = next; timing(); sky(); study(); shared.kept?.changed();
 }
 function timing() { if (!list) return show(); plan = P.schedule(list, stopsOf(), route.type, route.pace, route.start, route.recorded ? route.points.map(p => p.clock) : null); show() }
 function sky() {   // asked only while the forecast is open, and once the route has been still for a moment
   clearTimeout(wake); if (distant(route)) { turnSky++; skyState = ""; return } if (!more || !list || !planning() || weatherAt && Date.now() - weatherAt.asked < 30 * MINUTE) return; const mine = ++turnSky, from = list; skyState = "Loading the forecast…"; show();
   wake = setTimeout(async () => {
-    try { const spots = P.places(from), got = [].concat(await fetched(FC.along(spots))); if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), all: spots.map((s, i) => ({ d: s.d, hours: FC.readSpot(got[i], Date.now()).hours })) }; skyState = "" } catch { if (mine !== turnSky) return; skyState = "The forecast could not be loaded." } show();
+    try { const spots = P.places(from), got = [].concat(await fetched(FC.along(spots))); if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), kept: offline.from.get(new URL(FC.along(spots)).href), all: spots.map((s, i) => ({ d: s.d, hours: FC.readSpot(got[i], Date.now()).hours })) }; skyState = "" } catch { if (mine !== turnSky) return; skyState = offline.off() ? "No connection, and no saved forecast for this route." : "The forecast could not be loaded." } show();
   }, weatherAt ? 50 : 700);
 }
 
 // ---- What the route passes: steep slopes, ridges, trees, streams, avalanche zones and warnings. Once for a route, while its forecast is open
 const LONGEST = 200000, spotsIn = (z, all = 256 * 2 ** z) => s => trails.unit(s.lat, s.lon).map(v => v / trails.SIDE / 2 ** trails.Z * all - .5);
 async function inTurn(jobs, wide = 6) { let i = 0, bad = 0; await Promise.all(Array.from({ length: wide }, async () => { while (i < jobs.length) try { await jobs[i++]() } catch { bad++ } })); return bad }
+// The squares of terrain data within 950 m of a route
+function groundsNear(from) { const z = from.at(-1).d > 60000 ? 12 : 13, reach = 950 / (40075017 * Math.cos(from[0].lat * Math.PI / 180) / 256 / 2 ** z), need = new Set(); for (const [x, y] of from.map(spotsIn(z))) for (const a of [-reach, 0, reach]) for (const b of [-reach, 0, reach]) need.add(`${Math.floor((x + a) / 256)},${Math.floor((y + b) / 256)}`); return need }
 async function terrainOf(from, trees) {
-  const z = from.at(-1).d > 60000 ? 12 : 13, spots = from.map(spotsIn(z)), cell = s => 40075017 * Math.cos(s.lat * Math.PI / 180) / 256 / 2 ** z, reach = 950 / cell(from[0]), need = new Set(); for (const [x, y] of spots) for (const a of [-reach, 0, reach]) for (const b of [-reach, 0, reach]) need.add(`${Math.floor((x + a) / 256)},${Math.floor((y + b) / 256)}`);
+  const z = from.at(-1).d > 60000 ? 12 : 13, spots = from.map(spotsIn(z)), cell = s => 40075017 * Math.cos(s.lat * Math.PI / 180) / 256 / 2 ** z, need = groundsNear(from);
   const at = [...need].map(k => k.split(",").map(Number)), x0 = Math.min(...at.map(t => t[0])), y0 = Math.min(...at.map(t => t[1])), w = Math.max(...at.map(t => t[0])) - x0 + 1, h = Math.max(...at.map(t => t[1])) - y0 + 1, grid = new Array(w * h).fill(null);
   const bad = await inTurn(at.map(([x, y]) => async () => { grid[(y - y0) * w + x - x0] = await groundAt(z, x, y) })), get = (x, y) => { const a = (x >> 8) - x0, b = (y >> 8) - y0; return a < 0 || b < 0 || a >= w || b >= h ? null : grid[b * w + a]?.[(y & 255) * 256 + (x & 255)] ?? null };
   const wooded = await trees.then(t => { const R = 6378137 * Math.PI, all = 256 * 2 ** z; return (x, y) => t.share(((x + .5) / all * 2 - 1) * R, (1 - (y + .5) / all * 2) * R) >= .6 }, () => undefined);   // without the tree cover, no slope counts as wooded
   const out = []; for (let i = 0; i < from.length; i++) { out.push(H.ground(get, ...spots[i], cell(from[i]), wooded)); if (i % 300 === 299) await new Promise(r => setTimeout(r)) } return { out, bad };
 }
 // Trees: land cover at 10 m from satellite pictures. out: the open share within 90 m of each sample; share(x, y): that of trees around a place in map meters, for the slopes above
-async function treesOf(from) {
+function coverOf(from) {
   const R = 6378137, merc = s => [s.lon * Math.PI / 180 * R, Math.log(Math.tan(Math.PI / 4 + s.lat * Math.PI / 360)) * R], all = from.map(merc), wide = 1 / Math.cos(from[0].lat * Math.PI / 180), xs = all.map(p => p[0]), ys = all.map(p => p[1]), low = (a, b) => Math.min(a, b), high = (a, b) => Math.max(a, b), pad = 1000 * wide, box = [xs.reduce(low) - pad, ys.reduce(low) - pad, xs.reduce(high) + pad, ys.reduce(high) + pad], one = Math.max(12 * wide, (box[2] - box[0]) / 2400, (box[3] - box[1]) / 2400), size = [0, 1].map(k => Math.ceil((box[k + 2] - box[k]) / one)); box[2] = box[0] + size[0] * one; box[1] = box[3] - size[1] * one;
-  const { image: { data } } = await pixels("https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage?" + new URLSearchParams({ bbox: box.join(), bboxSR: 3857, imageSR: 3857, size: size.join(), format: "png", interpolation: "RSP_NearestNeighbor", renderingRule: '{"rasterFunction":"None"}', f: "image" })), n = Math.max(1, Math.round(90 * wide / one));
+  return { all, wide, box, one, size, url: "https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage?" + new URLSearchParams({ bbox: box.join(), bboxSR: 3857, imageSR: 3857, size: size.join(), format: "png", interpolation: "RSP_NearestNeighbor", renderingRule: '{"rasterFunction":"None"}', f: "image" }) };
+}
+async function treesOf(from) {
+  const { all, wide, box, one, size, url } = coverOf(from);
+  const { image: { data } } = await pixels(url), n = Math.max(1, Math.round(90 * wide / one));
   const W1 = size[0] + 1, sums = [2, 0].map(kind => { const t = new Int32Array(W1 * (size[1] + 1)); for (let j = 0; j < size[1]; j++) for (let i = 0, row = 0; i < size[0]; i++) { const v = data[(j * size[0] + i) * 4]; row += kind ? v === 2 : v && v !== 10; t[(j + 1) * W1 + i + 1] = t[j * W1 + i + 1] + row } return t }), half = Math.max(1, Math.round(40 * wide / one));
   const share = (x, y) => { const cx = Math.floor((x - box[0]) / one), cy = Math.floor((box[3] - y) / one), a = Math.max(0, cx - half), b = Math.max(0, cy - half), c = Math.min(size[0], cx + half + 1), d = Math.min(size[1], cy + half + 1); if (a >= c || b >= d) return 0; const [t, known] = sums.map(q => q[d * W1 + c] - q[b * W1 + c] - q[d * W1 + a] + q[b * W1 + a]); return known ? t / known : 0 };
   return { share, out: all.map(([x, y]) => { const cx = Math.floor((x - box[0]) / one), cy = Math.floor((box[3] - y) / one); let known = 0, trees = 0; for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { if (i * i + j * j > n * n || cx + i < 0 || cy + j < 0 || cx + i >= size[0] || cy + j >= size[1]) continue; const v = data[((cy + j) * size[0] + cx + i) * 4]; if (!v || v === 10) continue; known++; if (v === 2) trees++ } return known ? 1 - trees / known : null }) };
@@ -154,7 +161,7 @@ async function streamsOf(from) {   // whether a stream or river runs within 30 m
   return { bad, out: spots.map(([x, y]) => (cells.get(`${Math.floor(x / side)},${Math.floor(y / side)}`) ?? []).some(([ax, ay, bx, by]) => { const dx = bx - ax, dy = by - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + t * dx - x, ay + t * dy - y) <= near })) };
 }
 async function warningsOf(from) {
-  let bad = 0; const ask = async ({ lat, lon }) => { const url = W.atPoint(lat, lon), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { if (/out of bounds/.test((await r.json()).detail)) return []; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) }), got = await Promise.allSettled([us, ...(lat > 41.5 ? [fetched(url.canada).then(a => W.readCanada(a))] : [])]); bad += got.filter(g => g.status === "rejected").length; return got.flatMap(g => g.value ?? []) };
+  let bad = 0; const ask = async ({ lat, lon }) => { const url = W.atPoint(lat, lon), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 404 && offline.off()) return []; if (r.status === 400) { if (/out of bounds/.test((await r.json()).detail)) return []; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) }), got = await Promise.allSettled([us, ...(lat > 41.5 ? [fetched(url.canada).then(a => W.readCanada(a))] : [])]); bad += got.filter(g => g.status === "rejected").length; return got.flatMap(g => g.value ?? []) };
   const spots = P.places(from, 8), all = (await Promise.all(spots.map(ask))).flat(), kept = new Map(all.map(w => [[w.title, w.from, w.until, w.text].join("|"), w])); return { list: W.sorted([...kept.values()]), bad };
 }
 async function avalanchesOf(from) {
@@ -240,7 +247,7 @@ addEventListener("popstate", () => { if (pane.open) { wentIn = false; pane.close
 function fillTrip(how) {
   if (!pane.open) { pane.replaceChildren(el("div", { className: "bar" }, el("h2", { id: "triptitle" }), el("button", { className: "done", textContent: "Done", onclick: () => turnTo("forecast") }), el("button", { className: "shut", textContent: "Close", onclick: () => pane.close() })), el("div")); pane.show(); document.body.classList.add("beside"); pane.scrollTop = 0 }
   const body = pane.lastChild, was = pane.scrollTop, on = /^dial/.test(document.activeElement?.id) && document.activeElement.id; $("triptitle").textContent = route.name || "Route without a name"; pane.classList.toggle("editing", tab === "points"); pane.classList.toggle("later", distant(route));
-  redrawing = true; body.replaceChildren(...(!plan || plan.stops.length !== stopsOf().length ? [el("p", { className: "soft", textContent: "Working out the route…" })] : [...sums(), ...(troubles.size ? [el("p", { className: "wx", textContent: [...troubles.values()].join(" ") })] : []), ...(tab === "points" ? waypoints() : [how(), ...details()])])); redrawing = false; pane.scrollTop = was;
+  redrawing = true; body.replaceChildren(...(!plan || plan.stops.length !== stopsOf().length ? [el("p", { className: "soft", textContent: "Working out the route…" })] : [...sums(), ...(sayings("offline").length ? [el("p", { className: "wx", textContent: sayings("offline").join(" ") })] : []), ...(tab === "points" ? waypoints() : [how(), ...(shared.kept ? [shared.kept.row(route.id)] : []), ...details()])])); redrawing = false; pane.scrollTop = was;
   if (on && $(on)) ($(on).disabled ? $(on).parentNode.querySelector("input") : $(on)).focus({ preventScroll: true });
 }
 function sums() {
@@ -348,6 +355,13 @@ function catalog() {
 $("rdraw").onclick = () => { drawing = !drawing; if (drawing && pane.open) pane.close(); map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rundo").onclick = () => { if (!past.length) return; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
 $("rimport").onclick = () => $("rfile").click(); $("rfile").onchange = () => { const f = $("rfile").files[0]; $("rfile").value = ""; if (f) open(f) }; $("rlist").onclick = catalog;
 document.addEventListener("units", show);
+// For use without a connection (kept.js): what the app downloads for the open route, and the routes there are. A change of the connection asks for everything again
+shared.trips = { ids: () => book.routes.map(r => r.id), name: id => book.routes.find(r => r.id === id)?.name || "Route without a name", open: id => { const r = book.routes.find(q => q.id === id); if (r && r.id !== route.id) switchTo(r) }, show, get current() { return list?.whole && route.points.length > 1 && !route.points.some(p => p.how === "wait") ? route.id : null }, get kept() { return weatherAt?.kept ?? null }, get line() { return offline.thin(list) }, get list() { return list },
+  async parts() {
+    const from = list, id = route.id, z = from.at(-1).d > 60000 ? 12 : 13, short = from.at(-1).d <= LONGEST, zones = short ? await shared.zones() : [], in_ = [...new Set(from.map(s => H.zoneAt(zones, s.lat, s.lon)).filter(Boolean))];
+    return { id, live: [FC.along(P.places(from)), ...(short ? [H.ZONES, ...new Set(in_.flatMap(q => [H.product(q), H.centerOf(q.center)])), ...P.places(from, 8).flatMap(({ lat, lon }) => { const u = W.atPoint(lat, lon); return [u.us, ...(lat > 41.5 ? [u.canada] : [])] })] : [])].map(u => new URL(u).href), still: [...[...groundsNear(from)].map(k => `${offline.TERRAIN}${z}/${k.replace(",", "/")}.png`), ...(short ? [new URL(coverOf(from).url).href] : [])], line: offline.thin(from).map(p => p.map(v => +v.toFixed(4))) };
+  } };
+document.addEventListener("connection", () => { source = null; if (weatherAt) weatherAt.asked = 0; if (land) land.at = 0; if (list && !list.whole) work(); else { sky(); study() } });
 const CREDIT = 'Trails: <a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a>';
 function enter() { const on = planning(); $("routes").hidden = !on; map.attributionControl[on ? "addAttribution" : "removeAttribution"](CREDIT); if (!on) { if (pane.open) pane.close(); here?.remove(); drawing = false; trouble("snap"); trouble("times"); trouble("import") } paint(); if (on && !list && route.points.length > 1) work(); else { show(); sky(); study() } }
 document.addEventListener("mode", enter); enter(); resume();

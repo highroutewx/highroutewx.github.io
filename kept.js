@@ -1,0 +1,77 @@
+// Offline use, in the Android app only: routes to keep on the phone, parts of the base map, and the window for them. offline.js picks the files
+"use strict";
+(() => {
+const { app, state, off } = offline; if (!app) return;
+const NAMES = { AB: "Alberta", AK: "Alaska", AL: "Alabama", AR: "Arkansas", AZ: "Arizona", BC: "British Columbia", CA: "California", CO: "Colorado", CT: "Connecticut", DC: "District of Columbia", DE: "Delaware", FL: "Florida", GA: "Georgia", IA: "Iowa", ID: "Idaho", IL: "Illinois", IN: "Indiana", KS: "Kansas", KY: "Kentucky", LA: "Louisiana", MA: "Massachusetts", MB: "Manitoba", MD: "Maryland", ME: "Maine", MI: "Michigan", MN: "Minnesota", MO: "Missouri", MS: "Mississippi", MT: "Montana", NB: "New Brunswick", NC: "North Carolina", ND: "North Dakota", NE: "Nebraska", NH: "New Hampshire", NJ: "New Jersey", NL: "Newfoundland and Labrador", NM: "New Mexico", NS: "Nova Scotia", NT: "Northwest Territories", NV: "Nevada", NY: "New York", OH: "Ohio", OK: "Oklahoma", ON: "Ontario", OR: "Oregon", PA: "Pennsylvania", PE: "Prince Edward Island", QC: "Quebec", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", SK: "Saskatchewan", TN: "Tennessee", TX: "Texas", UT: "Utah", VA: "Virginia", VT: "Vermont", WA: "Washington", WI: "Wisconsin", WV: "West Virginia", WY: "Wyoming", YT: "Yukon" };
+const LEFT = "highroute-offline", OLD = 183 * 864e5, trips = shared.trips, box = $("offliner");
+let want = (() => { try { const a = JSON.parse(localStorage.getItem(LEFT)); return a?.routes ? a : null } catch { return null } })() ?? { wifi: false, routes: {} };
+const save = () => { try { localStorage.setItem(LEFT, JSON.stringify(want)) } catch { } };
+const size = mb => mb >= 1000 ? (mb / 1000).toFixed(1) + " GB" : mb >= 10 ? Math.round(mb) + " MB" : Math.max(mb, .1).toFixed(1) + " MB", when = t => new Date(t).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// Hands the choices to the app: it downloads what is missing or old, now and every few hours
+function hand() { const there = new Set(trips.ids()); for (const id of Object.keys(want.routes)) if (!there.has(id)) forget(id); save(); return app.keep(JSON.stringify(offline.plan(want.routes, want.wifi))) }
+function forget(id) { delete want.routes[id]; app.dropMap(`map-roads-r-${id}`); app.dropMap(`map-terrain-r-${id}`) }
+
+// ---- The base map. Each download starts only when the reader asks, as OpenFreeMap wants it
+const parts = what => ["roads", "terrain"].map(k => `map-${k}-${what}`), drawer = () => window.featureLayer ? Promise.resolve() : new Promise((done, fail) => document.head.append(el("script", { src: "features.js", onload: done, onerror: () => fail(Error("features.js")) })));
+let rings = null; const outlines = () => rings ??= fetched("https://snowstake.github.io/ski/regions.json").catch(e => { rings = null; throw e });
+async function maps(make) {
+  await drawer(); const version = /\/planet\/([^/]+)\//.exec((await fetched("https://tiles.openfreemap.org/planet")).tiles[0])[1], sets = [...(state(true)?.sets?.["map-base"]?.at ? [] : offline.far(version, featureLayer.library)), ...await make(version)];
+  if (!app.keepMap(JSON.stringify(sets))) throw Error("not taken"); state(true);
+}
+const lineKey = line => line.map(p => p.join()).join(" "), mapOf = id => maps(async version => { const r = want.routes[id]; r.drawn = lineKey(r.line); save(); return offline.strip(id, version, r.line) });
+const regionOf = code => maps(async version => offline.region(code, version, (await outlines())[code]));
+
+// ---- The open route
+let busy = "", failed = "";
+async function keepTrip() {
+  const id = trips.current; if (!id) return; busy = id; failed = ""; trips.show();
+  try { const { live, still, line } = await trips.parts(); want.routes[id] = { ...want.routes[id], live, still, line }; if (!hand()) throw Error("not taken"); await mapOf(id) } catch { failed = id } busy = ""; state(true); trips.show(); fill();
+}
+let later; function changed() {   // a kept route was changed: its forecast follows by itself, the map when the reader asks
+  clearTimeout(later); later = setTimeout(async () => {
+    const id = trips.current, was = want.routes[id]; if (!was || off()) return; try { const { live, still, line } = await trips.parts(); if (trips.current !== id || !want.routes[id] || JSON.stringify([live, still]) === JSON.stringify([was.live, was.still])) return; want.routes[id] = { ...was, live, still, line }; hand(); trips.show() } catch { }
+  }, 5000);
+}
+function about(id) {   // what there is of a kept route: { text, act: what to do about it }
+  const k = state(), r = want.routes[id], trip = k?.sets?.["trip-" + id], [roads, land] = parts("r-" + id).map(n => k?.sets?.[n]), mine = [...parts("r-" + id), "trip-" + id], now = mine.includes(k?.doing) || (roads?.waiting || land?.waiting) && !!k?.doing, bad = trip?.trouble || roads?.trouble || land?.trouble, stale = r.drawn !== lineKey(r.line);
+  if (now) return { text: `Downloading: ${k.done} of ${k.total} files` }; if (bad === "space") return { text: "Not enough space on the phone.", act: "Try again" };
+  const text = (trip?.at ? `Forecast saved ${when(trip.at)}` : "Forecast not saved yet") + (roads?.at && land?.at ? `, ${size(((trip?.bytes ?? 0) + roads.bytes + land.bytes) / 1e6)}` : "");
+  if (!roads?.at || !land?.at) return { text: text + ". Its map is not saved.", act: "Download the map" }; if (stale) return { text: text + ". The route has changed since its map was saved.", act: "Update the map" };
+  if (Date.now() - roads.at > OLD) return { text: text + `. Its map is from ${new Date(roads.at).toLocaleDateString([], { month: "long", year: "numeric" })}.`, act: "Refresh the map" }; return { text: text + (trip?.trouble && trip.at ? ". The last update did not finish; it tries again by itself." : "") };
+}
+let guess = [null, 0]; function mb() {   // of what "Save for offline" would download
+  if (guess[0] !== trips.list) { const have = state()?.sets?.["map-base"]?.at; guess = [trips.list, offline.weigh([...(have ? [] : offline.far("v", [])), ...offline.strip("x", "v", trips.line)]) + 3] } return guess[1];
+}
+function row(id) {   // in the route's own window
+  const line = el("div", { className: "keeping" }), out = trips.kept; if (off()) { line.textContent = out ? `No connection. Forecast from ${when(out)}.` : "No connection."; return line }
+  if (busy === id) { line.textContent = "Preparing the download…"; return line } if (!want.routes[id]) { line.append(el("button", { textContent: "Save for offline", disabled: !trips.current, onclick: keepTrip }), ...(failed === id ? [el("span", { textContent: "Could not save. Check the connection and try again." })] : trips.current ? [el("span", { textContent: `About ${size(mb())}` })] : [])); return line }
+  const { text, act } = about(id); line.append(el("span", { textContent: failed === id ? "The download could not start." : text }), ...(act || failed === id ? [el("button", { textContent: act ?? "Try again", onclick: keepTrip })] : [])); return line;
+}
+shared.kept = { row, changed };
+
+// ---- The window
+let shown = "", choice_ = "";
+function fill(force) {
+  if (!box.open) return; const k = state(), sets = k?.sets ?? {}, there = Object.keys(sets).filter(n => /^map-roads-[a-z]{2}$/.test(n)).map(n => n.slice(10).toUpperCase()), now = JSON.stringify([k && { ...k, free: 0 }, want.wifi, Object.keys(want.routes)]); if (!force && now === shown || document.activeElement?.tagName === "SELECT" && !force) return; shown = now; const at = box.scrollTop;
+  const act = (textContent, name, go, always) => { const b = el("button", { textContent, ariaLabel: `${textContent}: ${name}`, disabled: !always && !k?.online, async onclick() { b.disabled = true; try { await go(); word.textContent = "" } catch { word.textContent = "Could not start the download. Check the connection and try again." } state(true); fill(true) } }); return b }, word = el("p", { className: "soft", role: "status" });
+  const sure = (textContent, name, go) => { const b = act(textContent, name, async () => { }, true); b.onclick = () => { if (b.textContent === textContent) { b.textContent = "Really?"; return } go(); state(true); fill(true); trips.show() }; return b };
+  const routes = Object.keys(want.routes).filter(id => trips.ids().includes(id)).map(id => { const a = about(id), name = trips.name(id); return el("div", { className: "keep" }, el("span", {}, name, el("small", { textContent: a.text })), ...(a.act ? [act(a.act, name, () => mapOf(id))] : []), sure("Remove", name, () => { forget(id); hand() })) });
+  const regions = there.map(c => { const [r, t] = parts(c.toLowerCase()).map(n => sets[n]), now = [r, t].some(s => s?.waiting) || parts(c.toLowerCase()).includes(k.doing); return el("div", { className: "keep" }, el("span", {}, NAMES[c] ?? c, el("small", { textContent: now ? "Downloading…" : r?.trouble || t?.trouble ? "Did not finish" : r?.at ? `${size((r.bytes + (t?.bytes ?? 0)) / 1e6)}, ${new Date(r.at).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })}` : "" })), ...(now ? [] : [act(r?.trouble || t?.trouble ? "Try again" : "Refresh", NAMES[c], () => regionOf(c)), sure("Remove", NAMES[c], () => parts(c.toLowerCase()).forEach(n => app.dropMap(n)))])) });
+  const pick = el("select", { ariaLabel: "Region", onchange() { choice_ = pick.value; get.disabled = !choice_ || !k?.online } }, el("option", { value: "", textContent: "Choose a state or province" }), ...Object.entries(NAMES).filter(([c]) => !there.includes(c)).sort((a, b) => a[1].localeCompare(b[1])).map(([c, n]) => el("option", { value: c, textContent: n }))); pick.value = there.includes(choice_) ? "" : choice_;
+  const get = act("Download", "map of the region", async () => { const c = pick.value; if (c) { await regionOf(c); choice_ = "" } }); get.disabled = !pick.value || !k?.online;
+  const net = el("select", { ariaLabel: "Connection for forecasts", onchange() { want.wifi = net.value === "1"; hand(); state(true); net.blur() } }, el("option", { value: "0", textContent: "Any connection" }), el("option", { value: "1", textContent: "Wi-Fi only" })); net.value = want.wifi ? "1" : "0";
+  box.replaceChildren(el("h2", { id: "offtitle", textContent: "Offline use" }), ...(k?.online === false ? [el("p", { textContent: "No connection now." })] : []), ...(k?.doing && k.doing !== "page" ? [el("progress", { max: k.total || 1, value: k.done, ariaLabel: "Download" })] : []), word,
+    el("div", { className: "item" }, el("b", { textContent: "Routes" }), ...(routes.length ? [...routes, el("p", { className: "soft", textContent: "Forecasts, avalanche forecasts and warnings update by themselves every few hours." }), net] : [el("p", { className: "soft", textContent: "Open a route’s forecast and choose Save for offline." })])),
+    el("div", { className: "item" }, el("b", { textContent: "Base map" }), ...regions, el("p", { className: "soft", textContent: "Main roads, names and terrain of a whole region. Keep the app open while it downloads." }), el("div", { className: "keep" }, pick, get)),
+    el("div", { className: "ends" }, ...(routes.length ? [act("Update now", "forecasts", async () => app.keepNow())] : []), ...(routes.length || Object.keys(sets).some(n => n.startsWith("map-")) ? [sure("Delete offline data", "all", () => { Object.keys(want.routes).forEach(forget); hand(); app.dropMap("map-") })] : []), el("button", { textContent: "Close", onclick: () => box.close() }))); box.scrollTop = at;
+}
+$("offopen").hidden = false; $("offopen").onclick = () => { box.showModal(); fill(true) }; box.onclick = e => { if (e.target === box) box.close() };
+
+// ---- The connection, and downloads that go on
+let online = null, seen = ""; const GONE = "No connection: only saved routes and maps.";
+function look() {
+  if (document.hidden) return; const k = state(); if (!k) return; if (k.online !== online) { const first = online === null; online = k.online; document.body.classList.toggle("away", !online); trouble("offline", online ? "" : GONE); if (!first || !online) document.dispatchEvent(new Event("connection")); if (online) changed() }
+  fill(); const now = JSON.stringify([k.doing, k.done, k.sets]); if (now !== seen) { seen = now; const line = document.querySelector("#trip .keeping"); if (line && trips.current && !line.contains(document.activeElement)) line.replaceWith(row(trips.current)) }
+}
+setInterval(look, 2500); document.addEventListener("visibilitychange", look); hand(); look();
+})();

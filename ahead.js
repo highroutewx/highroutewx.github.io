@@ -172,7 +172,7 @@ map.on("popupopen", e => { if (!e.popup.getContent().classList?.contains("spotf"
 
 // ---- Switching between now and the forecast
 function mode() {
-  const on = ahead(), now = set.mode === "now"; frontTime = on ? hoursAhead[step] ?? Date.now() : null; $("ahfronts").setAttribute("aria-pressed", set.on.fronts); $("ahavy").setAttribute("aria-pressed", !!set.on.avalanche); $("layers").hidden = !now; $("aheads").hidden = !on; $("fore").hidden = !on; $("current").hidden = !now; map.closePopup(); troubles.clear(); trouble("ahead");
+  const on = ahead(), now = set.mode === "now"; frontTime = on ? hoursAhead[step] ?? Date.now() : null; $("ahfronts").setAttribute("aria-pressed", set.on.fronts); $("ahavy").setAttribute("aria-pressed", !!set.on.avalanche); $("layers").hidden = !now; $("aheads").hidden = !on; $("fore").hidden = !on; $("current").hidden = !now; map.closePopup(); { const gone = troubles.get("offline"); troubles.clear(); if (gone) troubles.set("offline", gone) } trouble("ahead");
   for (const k in DRAW) DRAW[k](); loopPanel(); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low(); document.dispatchEvent(new Event("mode"));
 }
 choice("mode", [["now", "Conditions"], ["forecast", "Forecast"], ["route", "Route"]], "mode", mode);

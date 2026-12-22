@@ -9,7 +9,7 @@ for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const looping = () => live("radar") || live("satellite");   // they share the clock and the player
 const keep = () => { try { localStorage.setItem("highroute", JSON.stringify(set)) } catch { } };
-const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return r[kind]() };
+const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]() };
 
 const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 16, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);
@@ -18,7 +18,8 @@ map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; m
 
 // ---- What could not be loaded: said until it works again, as an empty layer looks like good weather
 const troubles = new Map();
-function trouble(what, text) { text ? troubles.set(what, text) : troubles.delete(what); $("say").textContent = [...troubles.values()].join(" "); $("say").className = [...troubles.values()].some(t => /not/.test(t)) ? "bad" : ""; low() }
+const sayings = but => [...troubles].filter(([k]) => k !== but && (!troubles.has("offline") || /^(offline|store|snap|import|place)$/.test(k))).map(([, t]) => t);   // without a connection, one line says it for all layers
+function trouble(what, text) { text ? troubles.set(what, text) : troubles.delete(what); const all = sayings(); $("say").textContent = all.join(" "); $("say").className = all.some(t => /not/.test(t)) ? "bad" : ""; low() }
 function low() { $("low").hidden = set.mode === "now" && !looping() && !live("lightning") && !live("recent") && !live("fronts") && !live("avalanche") && !troubles.size }
 
 // ---- Pictures of the area in view, one for each layer and time
@@ -371,4 +372,5 @@ choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey
 // New data, only while someone is looking
 let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
+document.addEventListener("connection", () => { if (!offline.off()) fresh() });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > 2 * MINUTE) fresh(); if (document.hidden) stop() });

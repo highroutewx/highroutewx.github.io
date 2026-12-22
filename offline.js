@@ -1,0 +1,72 @@
+// What the Android app keeps for use without a connection (android/src/Keep.java downloads and serves it): the saved routes and parts of
+// the base map. Much of it is the same as in Snow Stake. The window for it is in kept.js. Works in the page and in Node
+globalThis.offline = (() => {
+  const HOME = "https://highroutewx.github.io/", CDN = "https://cdn.jsdelivr.net/npm/";
+  const SHELL = ["index.html", "offline.js", "weather.js", "forecast.js", "fronts.js", "hazard.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "icon.svg"];
+  const FONT = CDN + "@fontsource-variable/sora@5.2.8/files/sora-latin-wght-normal.woff2";
+
+  // ---- The app, and whether it has a connection. Asked again at most every 2 seconds
+  const app = globalThis.HighRouteApp?.kept ? globalThis.HighRouteApp : null; let read = 0, last = null;
+  const state = again => { if (app && (again || Date.now() - read > 2000)) { read = Date.now(); try { last = JSON.parse(app.kept()) } catch { last = null } } return last };
+  const off = () => state()?.online === false;
+  const from = new Map();   // when a kept answer was downloaded, by its address
+  const heard = r => { const t = +r.headers.get("x-kept"); if (t) from.set(r.url, t); else from.delete(r.url); return r };
+
+  // Points in a region, so many degrees apart, and along its border. rings: as in regions.json, steps of 0.0001 degrees
+  function points(rings, step = .15) {
+    const out = [], lines = rings.map(r => { let x = 0, y = 0; const l = []; for (let i = 0; i < r.length; i += 2) l.push([(x += r[i]) / 1e4, (y += r[i + 1]) / 1e4]); return l });
+    for (const l of lines) l.forEach(([x, y], i) => {
+      const [p, q] = l[(i + 1) % l.length], n = Math.ceil(Math.max(Math.abs(p - x), Math.abs(q - y)) / step) || 1;
+      for (let k = 0; k < n; k++) out.push([y + (q - y) * k / n, x + (p - x) * k / n]);
+    });
+    const ys = lines.flat().map(p => p[1]), low = Math.min(...ys), high = Math.max(...ys);
+    for (let y = Math.ceil(low / step) * step; y <= high; y += step) {
+      const cuts = [];
+      for (const l of lines) l.forEach(([x, a], i) => { const [p, b] = l[(i + 1) % l.length]; if (a > y !== b > y) cuts.push(x + (y - a) / (b - a) * (p - x)) });
+      cuts.sort((a, b) => a - b);
+      for (let i = 0; i + 1 < cuts.length; i += 2) for (let x = Math.ceil(cuts[i] / step) * step; x <= cuts[i + 1]; x += step) out.push([y, x]);
+    }
+    return out;
+  }
+  // The map squares of a zoom that points are in
+  function sheets(list, z) {
+    const n = 2 ** z, out = new Set();
+    for (const [lat, lon] of list) out.add(`${Math.floor((lon + 180) / 360 * n)}/${Math.floor((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * n)}`);
+    return out;
+  }
+
+  // Points all over the part of the world the maps cover, for the far view
+  const grid = () => { const out = []; for (let y = 24; y <= 72; y += 2) for (let x = -179; x <= -52; x += 3) out.push([y, x]); return out };
+
+
+  // ---- The base map, from OpenFreeMap and the Terrain Tiles on AWS. Each set is one download that the reader starts, within
+  // OpenFreeMap's limits for apps: at most 3,000 tiles and 50 MB (https://openfreemap.org/tos/)
+  const ROADS = "https://tiles.openfreemap.org/", TERRAIN = "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/", MOST = 3000;
+  const roads = (version, list) => list.map(s => `${ROADS}planet/${version}/${s}.pbf`), heights = list => list.map(s => `${TERRAIN}${s}.png`);
+  const deep = (list, from, to) => { const out = []; for (let z = from; z <= to; z++) out.push(...[...sheets(list, z)].map(s => z + "/" + s)); return out };
+  // The deepest zoom at which all the tiles of an area stay within a number
+  function fit(list, from, to, most) { let got = []; for (let z = from; z <= to; z++) { const next = got.concat(deep(list, z, z)); if (next.length > most) break; got = next } return got }
+  // Everything around a spot, so many km each way
+  const around = (list, km) => list.flatMap(([lat, lon]) => { const out = [], y = km / 111, x = y / Math.cos(lat * Math.PI / 180); for (let j = -4; j <= 4; j++) for (let i = -4; i <= 4; i++) out.push([lat + y * j / 4, lon + x * i / 4]); return out });
+  // The far view, which all the others need. version: of OpenFreeMap's tiles, from its /planet; library: what draws the map
+  const far = (version, library) => [{ name: "map-base", version, most: 50e6, files: [ROADS + "planet", ...library, ...["Regular", "Bold", "Italic"].flatMap(f => ["0-255", "256-511", "8192-8447"].map(r => `${ROADS}fonts/Noto%20Sans%20${f}/${r}.pbf`)),
+    ...roads(version, deep(grid(), 0, 4)), ...heights(deep(grid(), 0, 4))] }];
+  function region(id, version, rings) {
+    const area = points(rings, .06); id = id.toLowerCase();
+    return [{ name: "map-roads-" + id, version, most: 50e6, files: roads(version, fit(area, 5, 11, MOST)) }, { name: "map-terrain-" + id, version: "1", most: 100e6, files: heights(fit(area, 5, 10, 1000)) }];
+  }
+  // Around a route, with trails: closer to it in more detail. list: its places [lat, lon], close together
+  function strip(id, version, list) {
+    const first = (most, tries) => { let l; for (const t of tries) if ((l = [...new Set(t.flatMap(([a, b, km]) => deep(around(list, km), a, b)))]).length <= most) return l; return l.slice(0, most) };
+    const near = first(MOST, [2.5, 1.5, .8].map(km => [[5, 10, 20], [11, 12, 6], [13, 14, km]])), high = first(1000, [[[5, 9, 20], [10, 11, 8], [12, 12, 4]], [[5, 9, 20], [10, 11, 4]]]);
+    return [{ name: "map-roads-r-" + id, version, most: 50e6, files: roads(version, near) }, { name: "map-terrain-r-" + id, version: "1", most: 200e6, files: heights(high) }];
+  }
+  // One place for every so many km of a route
+  function thin(list, km = 1) { const out = []; let d = -Infinity; for (const s of list) if (s.d - d >= km * 1000) { out.push([s.lat, s.lon]); d = s.d } const e = list.at(-1); out.push([e.lat, e.lon]); return out }
+  // Megabytes, roughly: from samples in Colorado and Vermont, December 2026
+  const weigh = sets => sets.reduce((t, s) => t + Math.min(s.files.length * (s.name === "map-base" ? 150e3 : s.name.includes("terrain") ? s.name.includes("-r-") ? 130e3 : 65e3 : s.name.includes("-r-") ? 12e3 : 35e3), s.most), 0) / 1e6;
+
+  // What the app downloads by itself: the page, and for each route its forecast, avalanche forecasts and warnings, every few hours. routes: { id: { live: [addresses], still: [addresses that never change] } }
+  const plan = (routes, wifi) => ({ sets: [{ name: "page", wifi: false, hours: 12, whole: true, files: [...SHELL.map(f => HOME + f), FONT] }, ...Object.entries(routes).map(([id, r]) => ({ name: "trip-" + id, wifi, hours: 5, files: r.live, still: r.still }))] });
+  return { app, state, off, from, heard, plan, far, region, strip, thin, weigh, points, sheets, SHELL, HOME, TERRAIN };
+})();

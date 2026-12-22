@@ -167,6 +167,13 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   const back = await trails.leg(p(1500, 2000 + off(60)), p(1800, 2000 + off(5)), load, 20); same([back.why, back.start, !!back.end], ["none", null, true]);
   const each = await trails.leg(p(1500, 2000 + off(15)), p(3500, 500 + off(15)), load, [8, 30]); same([each.why, each.start, !!each.end], ["none", null, true]);   // each end keeps its own distance
   const lost = await trails.leg(p(500, 2000), p(3500, 500), async () => [], 20); same([lost.why, lost.start, lost.end], ["none", null, null]);
+  // Offline use: the app keeps every file the page loads, takes only addresses it knows (Keep.java), and stays within OpenFreeMap's limit
+  const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8"); (0, eval)(read("offline.js")); const page = read("index.html");
+  for (const [, f] of page.matchAll(/<(?:script src|link rel="(?:icon|stylesheet)" href)="([^"]+)"/g)) assert(offline.SHELL.includes(f), f); for (const f of offline.SHELL) assert(fs.existsSync(path.join(__dirname, "..", f)), f);
+  const FROM = [...read("android/src/Keep.java").match(/String\[\] FROM = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]), known = u => assert(FROM.some(f => u.startsWith(f)), u), way = (n, step) => Array.from({ length: n + 1 }, (_, i) => ({ lat: 39.8 + i * step, lon: -105.8 + i * step, d: i * step * 141000, h: 3000 }));
+  const kept = offline.plan({ abc: { live: [forecast.along(trip.places(way(30, .001))), hazard.ZONES, hazard.product({ center: "CAIC", id: 1 }), hazard.centerOf("CAIC"), ...Object.values(W.atPoint(39.8, -105.8))], still: [offline.TERRAIN + "13/1/1.png"] } }, true); same(kept.sets.map(s => [s.name, s.wifi]), [["page", false], ["trip-abc", true]]); kept.sets.flatMap(s => [...s.files, ...(s.still ?? [])]).forEach(known);
+  for (const [n, step] of [[30, .001], [2000, .001], [3000, .004]]) { const sets = offline.strip("abc", "v1", offline.thin(way(n, step))); same(sets.map(s => s.name), ["map-roads-r-abc", "map-terrain-r-abc"]); assert(sets[0].files.length <= 3000 && sets[1].files.length <= 1000 && sets.every(s => new Set(s.files).size === s.files.length)); sets.flatMap(s => s.files).forEach(known); assert(n > 30 || sets[0].files.some(f => /\/14\//.test(f))) }
+  same(offline.thin(way(30, .001)).length, 5); offline.far("v1", []).flatMap(s => s.files).forEach(known); offline.region("RI", "v1", [[-718000, 412000, 5000, 0, 0, 5000, -5000, 0]]).forEach(s => { assert(s.files.length); s.files.forEach(known) }); same([offline.off(), offline.app], [false, null]);
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1) });
 

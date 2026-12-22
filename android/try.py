@@ -1,0 +1,105 @@
+"""Tries the app on a running emulator: try.py <debug.apk> <picture folder>. The app shows the live page, so that has to be this version"""
+import json, pathlib, re, subprocess, sys, time, urllib.request
+import websocket
+
+APP = "io.github.highroutewx.highroute"
+out = pathlib.Path(sys.argv[2]); out.mkdir(exist_ok=True)
+def adb(*a, raw=False):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=90)
+    return r.stdout if raw else r.stdout.decode(errors="replace")
+def shell(c): return adb("shell", c)
+n = 0
+def look(name):
+    global n; n += 1
+    (out / f"{n:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True))
+def front(): return re.search(r"mCurrentFocus=(.*)", shell("dumpsys window")).group(1)
+def page(js, gesture=False):
+    pid = shell(f"pidof {APP}").strip()
+    adb("forward", "tcp:9333", f"localabstract:webview_devtools_remote_{pid}")
+    t = [t for t in json.load(urllib.request.urlopen("http://localhost:9333/json", timeout=20)) if t["type"] == "page"][0]
+    ws = websocket.create_connection(t["webSocketDebuggerUrl"], suppress_origin=True, timeout=60)
+    ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {"expression": js, "awaitPromise": True, "returnByValue": True, "userGesture": gesture}}))
+    while True:
+        m = json.loads(ws.recv())
+        if m.get("id") == 1: ws.close(); return m["result"]["result"].get("value", m["result"].get("exceptionDetails"))
+def tap(pattern):
+    shell("uiautomator dump /sdcard/u.xml")
+    m = re.search(r'text="%s"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % pattern, shell("cat /sdcard/u.xml"), re.I)
+    if not m: return False
+    a, b, c, d = map(int, m.groups()); shell(f"input tap {(a+c)//2} {(b+d)//2}"); return True
+bad = []
+def check(what, ok, more=""):
+    print("ok  " if ok else "BAD ", what, more, flush=True)
+    if not ok: bad.append(what)
+def until(js, seconds, every=3):
+    end = time.time() + seconds
+    while True:
+        got = page(js)
+        if got is True or time.time() > end: return got is True
+        time.sleep(every)
+def start(): shell(f"am start -W -n {APP}/.Main")
+KEPT = "JSON.parse(HighRouteApp.kept())"
+
+print(adb("install", "-r", sys.argv[1])); shell("input keyevent 82")
+print(shell("cmd overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole")); time.sleep(6)   # a camera in the screen
+start(); time.sleep(30); look("start")
+check("page is open", page("document.querySelectorAll('#layers button').length") == 8, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
+check("the page stays clear of the bars", page("innerHeight*devicePixelRatio") < int(re.search(r"x(\d+)", shell("wm size")).group(1)) - 40)
+check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
+check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
+page("document.getElementById('about').showModal()"); shell("input keyevent 4"); time.sleep(2)
+check("Back closes a window", page("document.getElementById('about').open") is False and APP in front())
+
+# Where am I: Android asks once, then the map goes there
+adb("emu", "geo", "fix", "-105.7770", "39.7980"); page("document.getElementById('where').click()", True); time.sleep(4); look("place")
+check("Android asks for the location", tap("While using the app") or tap("Only this time"), front())
+for _ in range(6): adb("emu", "geo", "fix", "-105.7770", "39.7980"); time.sleep(2)
+there = "Math.abs(map.getCenter().lng+105.777)<.05"
+if page(there) is not True: page("document.getElementById('where').click()", True); [(adb("emu", "geo", "fix", "-105.7771", "39.7981"), time.sleep(2)) for _ in range(6)]
+check("the map shows where I am", page(there) is True, str(page("JSON.stringify([map.getCenter(),document.getElementById('say').textContent])"))); look("here")
+
+page("(()=>{const i=document.createElement('input');i.type='file';document.body.append(i);i.click()})()", True); time.sleep(4)
+check("choosing a file opens the file list", APP not in front(), front()); shell("input keyevent 4"); time.sleep(2)
+page("(()=>{const a=document.createElement('a');a.href='https://www.example.com/';a.target='_blank';document.body.append(a);a.click()})()", True); time.sleep(8)
+check("links open outside the app", APP not in front(), front()); start(); time.sleep(3)
+check("the app takes no other addresses", page("""HighRouteApp.keep('{"sets":[{"name":"x","files":["https://www.example.com/a"]}]}')""") is False)
+
+# A route over Berthoud Pass, tomorrow at 8, saved for offline use with the button
+page("""(()=>{const d=new Date();d.setDate(d.getDate()+1);d.setHours(8,0,0,0);const a=[39.798,-105.777],b=[39.812,-105.806];
+  localStorage.setItem('highroute-routes',JSON.stringify({open:'trial1',routes:[{id:'trial1',name:'Berthoud',type:'hike',pace:'normal',start:+d,points:[{id:'p1',lat:a[0],lon:a[1]},{id:'p2',lat:b[0],lon:b[1],line:[a,b],how:'straight'}]}]}));
+  set.mode='route';set.at=[...a,13];keep();location.reload()})()"""); time.sleep(15)
+OPEN = "(()=>{const b=[...document.querySelectorAll('#plan button')].find(b=>b.textContent==='Forecast');b?.click();return !!b})()"
+READY = "/On the way/.test(document.getElementById('trip').textContent)&&!/Working out/.test(document.getElementById('trip').textContent)"
+WORDS = "JSON.stringify([...document.querySelectorAll('#trip .wx, #trip .risk, #trip .alert summary')].map(e=>e.textContent))"
+check("the route opens", page(OPEN) is True and until(READY, 60)); time.sleep(5); look("route"); online = page(WORDS)
+page("document.querySelector('#trip .keeping button').click()", True); begun = time.time()
+check("the route is saved", until(f"(()=>{{const s={KEPT};return s.doing===null&&['trip-trial1','map-base','map-roads-r-trial1','map-terrain-r-trial1'].every(n=>s.sets[n]?.at&&!s.sets[n].trouble)}})()", 240), f"{time.time()-begun:.0f} s {page('HighRouteApp.kept()')}")
+time.sleep(4); look("saved"); print(page("document.querySelector('#trip .keeping').textContent"))
+check("a job is planned", APP in shell("dumpsys jobscheduler") and "KeepJob" in shell("dumpsys jobscheduler"))
+page("document.querySelector('#trip .shut').click();document.getElementById('offopen').click()"); time.sleep(2); look("window")
+
+# Without a connection
+shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable"); time.sleep(4)
+shell(f"am force-stop {APP}"); start(); time.sleep(15); look("offline")
+check("opens without a connection", page("document.querySelectorAll('#layers button').length") == 8 and page(f"{KEPT}.online") is False)
+check("the route opens there too", page(OPEN) is True and until(READY, 40)); time.sleep(4); look("offline-route"); gone = page(WORDS)
+said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
+check("nothing of the route is missing", "could not be" not in page("document.getElementById('trip').textContent"), page("document.getElementById('trip').textContent")[:600])
+check("the same hazards as with a connection", json.loads(gone)[1:] == json.loads(online)[1:], f"{online} {gone}")
+check("the kept map is drawn", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 1)
+got = page("""(async()=>{const work=`onmessage=async e=>postMessage(await Promise.all(e.data.map(u=>fetch(u).then(async r=>[r.status,(await r.arrayBuffer()).byteLength],()=>'fails'))))`,at=(z,x,y)=>`${z}/${x}/${y}`;
+  const t=(z)=>{const n=2**z,r=39.798*Math.PI/180;return at(z,Math.floor((-105.777+180)/360*n),Math.floor((1-Math.asinh(Math.tan(r))/Math.PI)/2*n))};
+  const w=new Worker(URL.createObjectURL(new Blob([work]))),urls=[`https://tiles.openfreemap.org/planet/another/${t(14)}.pbf`,`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${t(12)}.png`,'https://tiles.openfreemap.org/planet','https://tiles.openfreemap.org/planet/another/14/1/1.pbf'];
+  return await new Promise((done,fail)=>{w.onmessage=e=>done(e.data);w.onerror=()=>fail(Error('worker'));w.postMessage(urls)})})()""")
+check("the map's tiles open without a connection", isinstance(got, list) and all(v != "fails" and v[0] == 200 and v[1] > 50 for v in got[:3]) and got[3][0] == 504, str(got))
+page("document.querySelector('#trip .shut').click();document.querySelectorAll('#mode button')[0].click()"); time.sleep(3); look("offline-conditions")
+
+# Back again
+shell("cmd connectivity airplane-mode disable; svc wifi enable; svc data enable")
+check("it notices the connection", until("!document.body.classList.contains('away')", 60)); time.sleep(6); look("back")
+check("the live base map is back", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 0)
+page("document.getElementById('offopen').click()"); time.sleep(1)
+page("(()=>{const b=[...document.querySelectorAll('#offliner button')].find(b=>b.textContent==='Delete offline data');b.click();b.click()})()"); time.sleep(5)
+check("offline data can be deleted", list(json.loads(page("HighRouteApp.kept()"))["sets"]) == ["page"], shell(f"run-as {APP} ls no_backup/keep"))
+shell("input keyevent 3"); time.sleep(2); shell("input swipe 500 1800 500 400"); time.sleep(3); look("icon")
+print("problems:", bad); sys.exit(bool(bad))

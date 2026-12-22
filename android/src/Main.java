@@ -1,0 +1,182 @@
+package io.github.highroutewx.highroute;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.View;
+import android.view.WindowInsets;
+import android.webkit.GeolocationPermissions;
+import android.webkit.JavascriptInterface;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.FrameLayout;
+import android.widget.Toast;
+import java.io.IOException;
+import org.json.JSONException;
+
+/** Shows the High Route page over the whole screen. Everything else is in the page itself. */
+public class Main extends Activity {
+    static final String HOME = "https://highroutewx.github.io/";
+    static final int OPEN = 2, PLACE = 3;
+    WebView page;
+    Keep keep;                      // the copies for when there is no connection
+    ValueCallback<Uri[]> choosing;  // the page waiting for a file
+    GeolocationPermissions.Callback asking;   // the page waiting to know where it is
+    boolean failed;
+
+    static boolean ours(Uri to) {
+        return to.toString().startsWith(HOME);
+    }
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
+        keep = Keep.in(this);
+        page = new WebView(this);
+        page.setBackgroundColor(getColor(R.color.night));
+        WebSettings s = page.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setTextZoom(100);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        page.addJavascriptInterface(new Bridge(), "HighRouteApp");
+        page.setWebViewClient(new Client());
+        page.setWebChromeClient(new Chrome());
+        FrameLayout frame = new FrameLayout(this);
+        frame.addView(page);
+        // The page stays clear of the bars, the camera and the keyboard
+        frame.setOnApplyWindowInsetsListener((v, in) -> {
+            if (Build.VERSION.SDK_INT >= 30) {
+                Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(i.left, i.top, i.right, i.bottom);
+                return WindowInsets.CONSUMED;
+            }
+            v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            return in.consumeSystemWindowInsets();
+        });
+        setContentView(frame);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (state == null || page.restoreState(state) == null) page.loadUrl(HOME);
+    }
+
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        page.saveState(state);
+    }
+
+    @Override protected void onPause() { super.onPause(); page.onPause(); }
+    @Override protected void onResume() { super.onResume(); page.onResume(); }
+    @Override protected void onDestroy() { super.onDestroy(); page.destroy(); }
+
+    /** Back closes an open window of the page first, then goes back in it, then leaves the app. */
+    @Override public void onBackPressed() {
+        page.evaluateJavascript("(()=>{const d=[...document.querySelectorAll('dialog[open]')].pop();d?.close();return !!d})()", closed -> {
+            if ("true".equals(closed)) return;
+            if (page.canGoBack()) page.goBack(); else moveTaskToBack(true);
+        });
+    }
+
+    class Client extends WebViewClient {
+        @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) { return keep.answer(request.getUrl(), request.getMethod()); }
+
+        @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+            Uri to = request.getUrl();
+            if (ours(to)) return false;
+            String scheme = to.getScheme();
+            if ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme) || "tel".equals(scheme)) {
+                try { startActivity(new Intent(Intent.ACTION_VIEW, to)); }
+                catch (RuntimeException none) { say("No app can open that link."); }
+            }
+            return true;
+        }
+
+        @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+            if (!request.isForMainFrame()) return;
+            failed = true;
+            view.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='margin:0;height:100vh;display:grid;place-content:center;"
+                + "gap:20px;background:#07130f;color:#ecfaf3;font:17px/1.5 sans-serif;text-align:center'><div>High Route could not load.<br>Check your connection.</div>"
+                + "<a style='color:#04130c;background:#3fdc97;padding:12px;border-radius:12px;text-decoration:none;font-weight:bold' href='" + HOME + "'>Try again</a>", "text/html", "utf-8", null);
+        }
+
+        @Override public void onPageFinished(WebView view, String url) {
+            if (url == null || !url.startsWith(HOME)) return;
+            if (failed) { failed = false; view.clearHistory(); }
+        }
+
+        @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            recreate();
+            return true;
+        }
+    }
+
+    class Chrome extends WebChromeClient {
+        /** The button that shows where you are. Android asks the first time */
+        @Override public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback answer) {
+            if (!HOME.equals(origin.endsWith("/") ? origin : origin + "/")) { answer.invoke(origin, false, false); return; }
+            if (may(Manifest.permission.ACCESS_COARSE_LOCATION)) { answer.invoke(origin, true, false); return; }
+            if (asking != null) asking.invoke(origin, false, false);
+            asking = answer;
+            requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}, PLACE);
+        }
+
+        @Override public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> result, FileChooserParams params) {
+            if (choosing != null) choosing.onReceiveValue(null);
+            choosing = result;
+            Intent pick = new Intent(Intent.ACTION_GET_CONTENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
+            try { startActivityForResult(pick, OPEN); }
+            catch (RuntimeException none) { choosing = null; say("No app can open files."); return false; }
+            return true;
+        }
+    }
+
+    /** What the page can ask of the app. Only the page itself is ever shown here, see ours(). */
+    class Bridge {
+        /** The files to keep for offline use, see Keep. False when it cannot be done */
+        @JavascriptInterface public boolean keep(String plan) {
+            try { keep.plan(plan); return true; } catch (JSONException | IOException e) { return false; }
+        }
+        @JavascriptInterface public String kept() {
+            try { return keep.state().toString(); } catch (JSONException e) { return "{}"; }
+        }
+        /** Downloads parts of the base map, or deletes them; only when the reader asks */
+        @JavascriptInterface public boolean keepMap(String sets) {
+            try { keep.map(sets); return true; } catch (JSONException | IOException e) { return false; }
+        }
+        @JavascriptInterface public void dropMap(String start) { keep.unmap(start); }
+        /** Downloads now, whatever the connection */
+        @JavascriptInterface public void keepNow() { keep.start(true); }
+    }
+
+    boolean may(String what) { return checkSelfPermission(what) == PackageManager.PERMISSION_GRANTED; }
+
+    @Override public void onRequestPermissionsResult(int what, String[] names, int[] results) {
+        super.onRequestPermissionsResult(what, names, results);
+        if (what != PLACE || asking == null) return;
+        asking.invoke(HOME, may(Manifest.permission.ACCESS_COARSE_LOCATION), false);
+        asking = null;
+    }
+
+    @Override protected void onActivityResult(int what, int result, Intent data) {
+        Uri at = result == RESULT_OK && data != null ? data.getData() : null;
+        if (what != OPEN || choosing == null) return;
+        choosing.onReceiveValue(at == null ? null : new Uri[]{at});
+        choosing = null;
+    }
+
+    void say(String text) { Toast.makeText(this, text, Toast.LENGTH_SHORT).show(); }
+}

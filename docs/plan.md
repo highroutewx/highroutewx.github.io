@@ -166,6 +166,13 @@ Past a product's reach, its layer greys out with a note (such as "Hail outlook c
 
 ## Offline use (Android app)
 
+Built in December 2026 (offline.js, kept.js, android/): **Save for offline** in a route's forecast downloads its map strip (user-started, as OpenFreeMap asks), and from then on the app renews its forecast, avalanche forecasts and warnings every few hours; the window behind the download button lists the saved routes and downloads the base map of whole states and provinces. Differences from the plan below: the forecast is the one along the route (up to 24 places, every hour for 15 days), not a strip 5 km wide, so moving a route needs a connection for a new forecast, while its times can change offline. Not built: forecast maps, outlooks and spot forecasts for regions; last values of warnings, stations and lightning on the conditions map.
+
+The app is built and tried on an emulator by .github/workflows/android.yml. With the secrets ANDROID_KEY (the signing key, base64) and ANDROID_KEY_PASSWORD it publishes a release that phones can update; without them, a trial version.
+
+The plan:
+
+
 Core: trip packages. For each saved route, the app keeps (a few MB each):
 - the route, its waypoints and times;
 - the base map and terrain for a strip about 5 km wide around the route (within OpenFreeMap's limit per download; see Snow Stake's docs/offline-app-plan.md for its rules);
