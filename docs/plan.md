@@ -1,6 +1,6 @@
 # High Route: plan
 
-Agreed in December 2026. Nothing built yet.
+Agreed in December 2026. Stage 1 built, with the sources below; stages 2 to 4 not yet.
 
 ## Decisions
 
@@ -67,6 +67,20 @@ In either mode:
 | Snap to trails | A routing service such as OpenRouteService (free key) on OpenStreetMap data | Same |
 
 Where US and Canadian data meet, blend them at the border, as Snow Stake does between its two forecast grids. Where Canada has no product (hail), the map says so.
+
+### Stage 1 as built (sources checked December 22, 2026)
+
+The page reads every service directly; there is no server or scheduled job of our own.
+
+| Part | Source | Notes |
+|---|---|---|
+| Radar loop, by type or rate | ECCC GeoMet, North American composite (`Radar_1km_SfcPrecipType`, `RADAR_1KM_RRAI`) | US and Canada in one; every 6 minutes, 3 hours back; 11 pictures per loop. Areas without radar are shaded |
+| Warning areas | NOAA `watch_warn_adv` map service; ECCC `Current-Alerts` (marked experimental by ECCC) | Each country's own colors. NOAA's sometimes takes over 7 seconds: the page says it is loading |
+| Warning texts | api.weather.gov and api.weather.gc.ca, at the point tapped | If one country fails, the popup says so |
+| Stations | Iowa Environmental Mesonet, per state or province | Airports from zoom 6, road stations from 7, remote (mountain, river) from 8. Public domain, credit appreciated. NOAA's own station map service was tried and left out: it had no Colorado stations |
+| Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes |
+
+Left for later: areas of hail (MRMS), recent rain and snowfall, avalanche forecasts, roads and names over the satellite pictures, and the Android app.
 
 ## Storage and servers
 
