@@ -31,11 +31,11 @@ globalThis.hazard = (() => {
     return { ...base, days: [today, day("tomorrow")], problems, detail: true };
   }
   const dayOf = (b, t) => t < b.until ? (t >= b.from - 12 * HOUR ? 0 : null) : t < b.until + 24 * HOUR && b.days[1] ? 1 : null;
-  /** Whether steep slopes ([{ aspect: 0 to 7, h: meters }]) are ones the forecast warns of at a time: { level, names of the problems, day }, level 0 if not, or null without a forecast for then */
+  /** Whether steep slopes ([{ aspect: 0 to 7, h: meters, wooded: all of it in the trees }]) are ones the forecast warns of at a time: { level, names of the problems, day }, level 0 if not, or null without a forecast for then */
   function meets(b, steep, t) {
     const day = b && dayOf(b, t); if (day === null || day === undefined || !b) return null; const danger = b.days[day], found = new Set(); let level = 0;
     for (const s of steep) {
-      const feet = s.h * 3.28084, bands = b.edges ? [feet < b.edges[0] ? 0 : feet < b.edges[1] ? 1 : 2] : [0, 1, 2];
+      const feet = s.h * 3.28084, bands = b.edges ? [0, 1, 2].filter(k => (k === 0 || feet >= b.edges[k - 1] - 100) && (k === 2 || feet < b.edges[k] + 100)) : s.wooded && b.names.every(n => /tree/i.test(n)) ? [0, 1] : [0, 1, 2];   // within 100 feet of where two bands meet both count. Bands by tree line: a slope in the trees is not above it, an open one may be anywhere
       for (const k of bands) { if (danger[k] < 2) continue; const named = day === 0 ? b.problems.filter(p => p.where.has(`${ASPECTS[s.aspect]} ${BANDS[k]}`)) : []; if (day === 0 && b.problems.some(p => p.where.size) && !named.length) continue; level = Math.max(level, danger[k]); named.forEach(p => found.add(p.name)) }
     }
     return { level, names: [...found], day };
@@ -45,14 +45,14 @@ globalThis.hazard = (() => {
   const DIRS = Array.from({ length: 16 }, (_, i) => [Math.sin(i * 22.5 * RAD), -Math.cos(i * 22.5 * RAD), i * 22.5]);
   const STEEP = Math.tan(30 * RAD), CLIFF = Math.tan(62 * RAD), REACH = Math.tan(22 * RAD), FAR = 900;
   function slope(get, x, y, cell) { const a = get(x - 1, y), b = get(x + 1, y), c = get(x, y - 1), d = get(x, y + 1); if (a === null || b === null || c === null || d === null) return null; const ex = (b - a) / 2 / cell, ey = (d - c) / 2 / cell; return { tan: Math.hypot(ex, ey), faces: (Math.atan2(-ex, ey) / RAD + 360) % 360 } }
-  function ground(get, sx, sy, cell) {
-    const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z) => { const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); if (!steep.has(k)) steep.set(k, { aspect, h: z }) };
-    let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j)) } }
+  function ground(get, sx, sy, cell, wooded = () => false) {
+    const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z, px, py) => { const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); const had = steep.get(k); if (!had) steep.set(k, { aspect, h: z, wooded: wooded(px, py) }); else if (had.wooded && !wooded(px, py)) had.wooded = false };
+    let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j), x + i, y + j) } }
     const pace = Math.max(cell, 18), around = DIRS.map(() => ({})), near = (v, m) => Math.abs(v - m) <= pace / 2;
     DIRS.forEach(([dx, dy, way], n) => {   // looking out to 900 m: slopes that could release and run down to here, without a rise in between
       let high = -Infinity; for (let d = pace; d <= FAR; d += pace) {
         const cx = Math.round(x + dx * d / cell), cy = Math.round(y + dy * d / cell), z = get(cx, cy); if (z === null) break; const up = (z - h) / d; if (near(d, 250)) around[n].wide ??= z - h; if (near(d, 130)) around[n].close ??= z - h;
-        if (up >= REACH && up >= high - 15 / d) { const s = slope(get, cx, cy, cell); if (s && s.tan >= STEEP && s.tan < CLIFF && Math.abs((s.faces - way + 540) % 360) <= 75) note(s.faces, z) }   // it faces this way: the direction it looks is opposite to the one looked in
+        if (up >= REACH && up >= high - 15 / d) { const s = slope(get, cx, cy, cell); if (s && s.tan >= STEEP && s.tan < CLIFF && Math.abs((s.faces - way + 540) % 360) <= 75) note(s.faces, z, cx, cy) }   // it faces this way: the direction it looks is opposite to the one looked in
         high = Math.max(high, up);
       }
     });
@@ -83,7 +83,7 @@ globalThis.hazard = (() => {
     };
     for (const [i, t] of moments) {
       const f = facts[i]; if (!f) continue;
-      if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, names: m.names, by: b.by, link: b.link }) }
+      if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
       const w = weather(all, list[i].d, t); if (!w) continue; const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
       if (bare && (w.storm >= 15 || w.code >= 95)) put("storm", w.storm >= 40 ? 2 : 1, i, t, [where]);
       if (bare && w.gust >= 25 && w.snow >= .5) put("blizzard", w.gust >= 35 && w.snow >= 1 ? 2 : 1, i, t, [where]);

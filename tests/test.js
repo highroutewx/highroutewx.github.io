@@ -140,7 +140,8 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   same([at(N, high), at(S, high), at(N, mid), at(E, mid), at(N, low)], [[3, "Wind Slab", 0], [0, "", 0], [0, "", 0], [2, "Wind Slab", 0], [0, "", 0]]);
   same([at(S, high, T + 20 * H), at(S, mid, T + 20 * H), at(N, high, T + 40 * H)], [[2, "", 1], [0, "", 1], null]);   // the next day has levels only; after it there is no forecast, which is not a low danger
   same([Z.bulletin(z, p, center, z.until + 1), Z.bulletin(zones[1], null, null, T), Z.bulletin(z, null, null, T).days[0]], [null, null, [3, 3, 3]]);
-  const unknownBands = Z.bulletin(z, p, null, T); same(Z.meets(unknownBands, [{ aspect: N, h: 100 }], T).level, 3);   // bands without heights: the highest that fits
+  const unknownBands = Z.bulletin(z, p, null, T); same(Z.meets(unknownBands, [{ aspect: N, h: 100 }], T).level, 3); same([[N, true], [E, true], [N, false]].map(([aspect, wooded]) => Z.meets(unknownBands, [{ aspect, h: 1800, wooded }], T).level), [0, 2, 3]);   // in the trees is not above the tree line
+  same([at(N, 5450 / 3.28084), at(N, 5350 / 3.28084)].map(m => m[0]), [3, 0]); same(Z.meets(b, [{ aspect: N, h: mid, wooded: true }], T).level, 0);   // bands without heights: the highest that fits
   // A 35 degree slope that faces east and ends on a flat at x = 100, cells of 15 m
   const rise = Math.tan(35 * Math.PI / 180) * 15, east = x => x < 100 && x > 60 ? (100 - x) * rise : x <= 60 ? 40 * rise : 0, g = x => Z.ground(east, x, 50, 15), aspects = q => [...new Set(q.steep.map(s => s.aspect))];
   same([g(80).on, aspects(g(80)), g(110).on, aspects(g(110)).includes(E), g(180).steep.length, g(40).steep.length], [true, [E], false, true, 0, 0]);   // on it, below it, far out on the flat, above it
