@@ -54,6 +54,22 @@ const nets = new Map(), motors = (x, y) => {
   const again = () => setTimeout(() => nets.delete(k), 60e3);   // one source alone is better than none
   q = Promise.allSettled(trails.motorUrls(12, x, y).map(async u => { const a = await fetched(u); trails.motorNet([a]); return a })).then(got => { if (got.some(g => g.reason)) again(); return trails.motorNet(got.flatMap(g => g.value ?? [])) }); nets.set(k, q); if (nets.size > 60) nets.delete(nets.keys().next().value); return q;
 };
+// "(no access)" beside the closed ones, from zoom 14, where a tile has a straight enough piece. The names themselves lie in the pictures, or in features.js, and do not tell
+const NOTE = "(no access)";
+function notes(g, list, dark) {   // list: lines in the tile's own pixels, [[x, y], …]
+  g.font = "600 11px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle"; g.lineJoin = "round"; const long = g.measureText(NOTE).width + 6, n = Math.ceil(long / 4), used = [];
+  for (const q of list) {
+    const runs = [[]]; let left = 0;   // points every 4 pixels, as far as they are inside the tile
+    for (let i = 1; i < q.length; i++) { const [ax, ay] = q[i - 1], dx = q[i][0] - ax, dy = q[i][1] - ay, d = Math.hypot(dx, dy); for (; left <= d && d; left += 4) { const x = ax + dx * left / d, y = ay + dy * left / d; if (x > 16 && x < 240 && y > 16 && y < 240) runs.at(-1).push([x, y]); else if (runs.at(-1).length) runs.push([]) } left -= d }
+    let best = null; for (const r of runs) for (let i = 0; i + n < r.length; i++) {
+      const [a, m, b] = [r[i], r[i + (n >> 1)], r[i + n]], straight = Math.hypot(b[0] - a[0], b[1] - a[1]) / (4 * n), score = straight - Math.abs(i + n / 2 - r.length / 2) / r.length * .1; if (straight < .9 || best && score <= best.score) continue;
+      let angle = Math.atan2(b[1] - a[1], b[0] - a[0]); if (angle > Math.PI / 2) angle -= Math.PI; else if (angle <= -Math.PI / 2) angle += Math.PI;
+      const x = (a[0] + b[0] + m[0]) / 3 + Math.sin(angle) * 11, y = (a[1] + b[1] + m[1]) / 3 - Math.cos(angle) * 11, w = Math.abs(Math.cos(angle)) * long / 2 + 5, h = Math.abs(Math.sin(angle)) * long / 2 + 5;
+      if (x > w && x < 256 - w && y > h && y < 256 - h && !used.some(u => Math.hypot(u[0] - x, u[1] - y) < long + 10)) best = { score, x, y, angle };
+    }
+    if (!best) continue; used.push([best.x, best.y]); g.save(); g.translate(best.x, best.y); g.rotate(best.angle); g.lineWidth = 3; g.strokeStyle = dark ? "rgba(10,14,22,.85)" : "rgba(255,255,255,.9)"; g.strokeText(NOTE, 0, 0); g.fillStyle = dark ? "#fff" : INK; g.fillText(NOTE, 0, 0); g.restore();
+  }
+}
 const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
   const sharp = Math.min(3, devicePixelRatio || 1), c = el("canvas", { width: 256 * sharp, height: 256 * sharp }), up = 2 ** Math.max(0, z - 14), tx = Math.floor(x / up), ty = Math.floor(y / up);
   walks(Math.min(z, 14), tx, ty).then(all => { const draw = net => {
@@ -65,7 +81,8 @@ const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
     }
     // In towns, where many footways are sidewalks, those are fainter until close up
     const town = z < 16 && all.filter(t => t.kind === "minor" || t.kind === "service").length > 60, walk = t => town && (t.kind === "footway" || t.kind === "steps"), wide = 1.5 * grow, dash = Math.sqrt(grow), ride = all.filter(motor), rides = new Set(ride);
-    for (const [p, marks, seen, more = 1, color = INK] of [[shape(all.filter(t => shut(t) && t.kind === "track")), [11, 3, 2, 3], 1, 4 / 3, SHUT], [shape(all.filter(t => shut(t) && t.kind !== "track")), [4, 3 / dash], 1, 1, SHUT], [shape(all.filter(t => walk(t) && !rides.has(t))), [4, 3 / dash], .4], [shape(ride), [11, 3, 2, 3], 1, 4 / 3], [shape(all.filter(t => trail(t) && !shut(t) && !walk(t) && !rides.has(t))), [4, 3 / dash], 1]]) { g.setLineDash([]); g.lineCap = "round"; line(p, "#fff", wide * more + 1.5, color === SHUT ? .85 : .6 * seen); g.lineCap = "butt"; g.setLineDash(marks.map(m => m * dash)); line(p, color, wide * more, seen) } };
+    for (const [p, marks, seen, more = 1, color = INK] of [[shape(all.filter(t => shut(t) && t.kind === "track")), [11, 3, 2, 3], 1, 4 / 3, SHUT], [shape(all.filter(t => shut(t) && t.kind !== "track")), [4, 3 / dash], 1, 1, SHUT], [shape(all.filter(t => walk(t) && !rides.has(t))), [4, 3 / dash], .4], [shape(ride), [11, 3, 2, 3], 1, 4 / 3], [shape(all.filter(t => trail(t) && !shut(t) && !walk(t) && !rides.has(t))), [4, 3 / dash], 1]]) { g.setLineDash([]); g.lineCap = "round"; line(p, "#fff", wide * more + 1.5, color === SHUT ? .85 : .6 * seen); g.lineCap = "butt"; g.setLineDash(marks.map(m => m * dash)); line(p, color, wide * more, seen) }
+    if (z >= 14) { g.setTransform(sharp, 0, 0, sharp, 0, 0); g.setLineDash([]); g.globalAlpha = 1; notes(g, all.filter(shut).map(({ points: q }) => { const l = []; for (let i = 0; i < q.length; i += 2) l.push([(q[i] - tx * trails.SIDE) * k + (tx * up - x) * 256, (q[i + 1] - ty * trails.SIDE) * k + (ty * up - y) * 256]); return l }), !this.options.roads) } };
     draw(null); done(null, c); const some = z >= 12 && all.some(trail) && motors(x >> z - 12, y >> z - 12); if (some) some.then(net => { if (net.size) draw(net) }, () => { });
   }, e => done(e, c)); return c;
 } });
