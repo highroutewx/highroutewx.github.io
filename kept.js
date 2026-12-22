@@ -75,4 +75,18 @@ function look() {
   fill(); const now = JSON.stringify([k.doing, k.done, k.sets]); if (now !== seen) { seen = now; const line = document.querySelector("#trip .keeping"); if (line && trips.current && !line.contains(document.activeElement)) line.replaceWith(row(trips.current)) }
 }
 setInterval(look, 2500); document.addEventListener("visibilitychange", look); hand(); look();
+
+// ---- A newer version of the app: said once when the app opens, and under About until it is installed. Asked at most every 6 hours.
+// Versions up to 8 cannot tell which one they are
+const APK = "https://github.com/highroutewx/highroutewx.github.io/releases/latest/download/HighRoute.apk", APP = "highroute-app";
+async function newer() {
+  if (document.hidden) return; const mine = app.version?.() || 8; let was = {}; try { was = JSON.parse(localStorage.getItem(APP)) ?? {} } catch { } const keepIt = () => { try { localStorage.setItem(APP, JSON.stringify(was)) } catch { } };
+  if (!(Date.now() - was.at < 6 * 36e5)) try { const n = /^android-(\d+)$/.exec((await fetched("https://api.github.com/repos/highroutewx/highroutewx.github.io/releases/latest")).tag_name); if (n) { was.newest = +n[1]; was.at = Date.now(); keepIt() } } catch { }
+  const out = was.newest > mine, ask = $("updater"); $("newer").hidden = !out; if (!out) return;
+  $("newer").replaceChildren(el("a", { href: APK, textContent: `Update the app to version 1.${was.newest}` }));
+  if (was.later >= was.newest || document.querySelector("dialog[open]")) return;
+  $("updatenote").textContent = `Version 1.${was.newest} of the app is out. Open the downloaded file to install it. Your routes stay.`; $("updatenow").href = APK;
+  let go = false; $("updatenow").onclick = () => { go = true; ask.close() }; $("updatelater").onclick = () => ask.close(); ask.onclose = () => { if (!go) { was.later = was.newest; keepIt() } }; ask.showModal();
+}
+setTimeout(newer, 2500); document.addEventListener("visibilitychange", () => setTimeout(newer, 1000));
 })();

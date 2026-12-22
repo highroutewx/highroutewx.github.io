@@ -173,6 +173,10 @@ public class Main extends Activity {
 
     /** What the page can ask of the app. Only the page itself is ever shown here, see ours(). */
     class Bridge {
+        /** Of the app itself, so that the page can say when there is a newer one */
+        @JavascriptInterface public int version() {
+            try { return getPackageManager().getPackageInfo(getPackageName(), 0).versionCode; } catch (PackageManager.NameNotFoundException never) { return 0; }
+        }
         /** The files to keep for offline use, see Keep. False when it cannot be done */
         @JavascriptInterface public boolean keep(String plan) {
             try { keep.plan(plan); return true; } catch (JSONException | IOException e) { return false; }

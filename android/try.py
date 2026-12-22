@@ -45,6 +45,7 @@ print(shell("cmd overlay enable-exclusive --category com.android.internal.displa
 start(); time.sleep(30); look("start")
 check("page is open", page("document.querySelectorAll('#layers [data-k]').length") == 12, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
 check("the page stays clear of the bars", page("innerHeight*devicePixelRatio") < int(re.search(r"x(\d+)", shell("wm size")).group(1)) - 40)
+check("the app tells its version", page("HighRouteApp.version()") > 0, str(page("HighRouteApp.version()")))
 check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
 check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
 page("document.getElementById('about').showModal()"); shell("input keyevent 4"); time.sleep(2)
