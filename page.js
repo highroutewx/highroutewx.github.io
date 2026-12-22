@@ -185,7 +185,9 @@ $("slide").oninput = () => { stop(); show(+$("slide").value) };
 // ---- Stations
 const spots = L.layerGroup(); let asked = 0;
 const WARM = [[-10, "#e6cfff"], [0, "#c6a2ff"], [10, "#a497ff"], [20, "#7da6ff"], [32, "#5fcbf5"], [40, "#45dcc4"], [50, "#5fe08a"], [60, "#aee45c"], [70, "#e6e34e"], [80, "#ffc44c"], [90, "#ff9a52"]], warmth = f => WARM.find(([to]) => f < to)?.[1] ?? "#ff7462";   // light enough for dark numbers
-const arrow = d => `<svg viewBox="0 0 10 10" style="transform:rotate(${Math.round(d + 180)}deg)" aria-hidden="true"><path d="M5 0l4 9-4-2-4 2z"/></svg>`;   // points where the wind blows to
+// On the rim, pointing where the wind blows to. The color is the speed: under 10, 20 and 35 mph, and more
+const gale = k => { const mph = k * 1.15078; return mph < 9.5 ? "#fff" : mph < 19.5 ? "#ffe14d" : mph < 34.5 ? "#ff9d2e" : "#ff4d5e" };
+const pointer = (d, k) => `<svg viewBox="-32 -32 64 64" style="transform:rotate(${Math.round(d + 180)}deg)" aria-hidden="true"><path d="M0-29L9.5-14h-19z" fill="${gale(k)}"/></svg>`;
 // Each network's file is used for 5 minutes; at most 4 load at a time
 const files = new Map(), queue = []; let busy = 0;
 const turn = () => { while (busy < 4 && queue.length) { busy++; queue.shift()().finally(() => { busy--; turn() }) } };
@@ -203,13 +205,14 @@ async function drawStations() {
   const list = got.flatMap(g => g.value ?? []).filter(s => b.contains([s.lat, s.lon])).sort((x, y) => x.rank - y.rank), failed = got.some(g => g.status === "rejected");
   trouble("stations", failed ? "Some stations could not be loaded." : ""); spots.clearLayers(); const u = W.units(set.metric), taken = [];
   for (const s of list) {
-    const p = map.latLngToContainerPoint([s.lat, s.lon]); if (taken.some(q => Math.abs(q.x - p.x) < 62 && Math.abs(q.y - p.y) < 26)) continue; taken.push(p);
-    const wind = s.wind ? (s.from !== null ? arrow(s.from) : "") + u.wind(s.wind) : "", name = `${s.name || s.id}: ${u.temp(s.temp)}`;
-    L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html: `<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${wind && `<span>${wind}</span>`}</div>` }), title: name, alt: name }).on("click", () => station(s)).addTo(spots);
+    const p = map.latLngToContainerPoint([s.lat, s.lon]); if (taken.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 46)) continue; taken.push(p);
+    const wind = s.wind ? `, wind ${s.from !== null ? W.compass(s.from) + " " : ""}${u.wind(s.wind)} ${u.speed}` : "", name = `${s.name || s.id}: ${u.temp(s.temp)}${wind}`;
+    L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html: `${s.wind && s.from !== null ? pointer(s.from, s.wind) : ""}<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${s.wind ? `<span>${u.wind(s.wind)}</span>` : ""}</div>` }), title: name, alt: name }).on("click", () => station(s)).addTo(spots);
   }
 }
 const popup = (where, body) => L.popup({ maxWidth: Math.min(340, innerWidth - 40), minWidth: 200, maxHeight: Math.max(180, innerHeight * .5), autoPanPaddingTopLeft: [12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
+  tap++;
   const u = W.units(set.metric), rows = [], add = (a, b) => rows.push(el("dt", { textContent: a }), el("dd", { textContent: b })), title = el("h2", { textContent: s.name || s.id });
   if (s.wind !== null) add("Wind", s.wind ? `${s.from !== null ? W.compass(s.from) + " " : ""}${u.wind(s.wind)} ${u.speed}${s.gust ? `, gusts ${u.wind(s.gust)}` : ""}` : "Calm");
   if (s.dew !== null) add("Dew point", u.temp(s.dew)); if (s.sees !== null) add("Visibility", u.sees(s.sees)); if (s.pressure !== null) add("Pressure", `${s.pressure.toFixed(0)} mb`); if (s.high !== null && s.low !== null) add("Today", `${u.temp(s.low)} to ${u.temp(s.high)}`);
@@ -218,18 +221,27 @@ function station(s) {
 
 // ---- Warnings at a point
 const BAR = ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"], day = t => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+let tap = 0;
+// Whether a tap is on a color of the pictures: then its popup opens at once. Anywhere else it opens only if there turns out to be something to say
+function onColor({ x, y }) {
+  const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
+  for (const i of map.getPane("warnings").querySelectorAll("img")) { const b = i.getBoundingClientRect(), m = $("map").getBoundingClientRect(); try { c.drawImage(i, -(x + m.left - b.left) * i.naturalWidth / b.width, -(y + m.top - b.top) * i.naturalHeight / b.height) } catch { } }
+  return c.getImageData(0, 0, 1, 1).data[3] > 0;
+}
 map.on("click", async e => {
-  if (!set.on.warnings) return;
-  const { lat, lng } = e.latlng.wrap(), body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" })), p = popup(e.latlng, body), url = W.atPoint(lat, lng);
+  const mine = ++tap; if (!set.on.warnings) return;
+  const { lat, lng } = e.latlng.wrap(), body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" })), url = W.atPoint(lat, lng);
+  let p = onColor(e.containerPoint) ? popup(e.latlng, body) : null;
   const us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
-  const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), list = W.sorted([...(a.value ?? []), ...(c.value ?? [])]), parts = [];
+  const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), list = mine !== tap ? [] : W.sorted([...(a.value ?? []), ...(c.value ?? [])]), parts = [];
+  if (mine !== tap) return;
   for (const w of list) {
     const words = el("details", { className: "alert", open: list.length === 1 }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.from > Date.now() ? "From " + day(w.from) + ". " : ""}${w.until ? "Until " + day(w.until) + ". " : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t })));
-    words.style.setProperty("--c", BAR[w.hard]); words.ontoggle = () => p.update(); parts.push(words);
+    words.style.setProperty("--c", BAR[w.hard]); words.ontoggle = () => p?.update(); parts.push(words);
   }
   const failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
-  if (failed.length) parts.push(el("p", { className: "soft", textContent: `${failed.join(" and ")} warnings could not be loaded. Try again.` })); else if (!list.length) parts.push(el("p", { textContent: "No warnings at this spot." }));
-  body.replaceChildren(el("h2", { textContent: "Warnings here" }), ...parts); p.update();
+  if (failed.length) parts.push(el("p", { className: "soft", textContent: `${failed.join(" and ")} warnings could not be loaded. Try again.` })); else if (!list.length && !p) return; else if (!list.length) parts.push(el("p", { textContent: "No warnings at this spot." }));
+  body.replaceChildren(el("h2", { textContent: "Warnings here" }), ...parts); p ? p.update() : p = popup(e.latlng, body);
 });
 
 // ---- Color keys
