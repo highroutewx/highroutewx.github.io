@@ -67,7 +67,7 @@ globalThis.hazard = (() => {
     storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
-    unknown: ["No avalanche forecast", "#a9b8b1", "M5.4 5.6A2.6 2.6 0 1 1 9 8c-.8.4-1 .9-1 1.9M8 13v.3", "line"],
+    unknown: ["Avalanche terrain, no forecast", "#a9b8b1", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],   // the avalanche sign in gray
   };
   const exposed = f => f && (f.ridge || f.open !== null && f.open >= .85);
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
