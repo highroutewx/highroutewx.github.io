@@ -387,7 +387,7 @@ function loop() {
   times = []; area = null; radarTimes();
 }
 const DRAW = { recent, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
-for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 761 ? "Sat" : "Satellite"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"], ["air", "Air"]]) {
+for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 761 ? "Sat" : "Satellite"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent precip"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"], ["air", "Air"]]) {
   const b = el("button", { textContent, ...(k === "satellite" ? { title: "Satellite", ariaLabel: "Satellite" } : k === "avalanche" ? { title: "Avalanche danger", ariaLabel: "Avalanche danger" } : k === "air" ? { title: "Air quality and smoke", ariaLabel: "Air quality and smoke" } : {}), onclick() { set.on[k] = !set.on[k]; keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); low() };
   b.dataset.k = k; $("layers").append(b); paint();
 }

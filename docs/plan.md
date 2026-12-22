@@ -145,6 +145,7 @@ Worth doing, framed carefully:
 - Each stretch uses the forecast for the day it is traveled: today's forecast for today, and the next day's where the center publishes one (often only a danger level, with fewer details than today's).
 - Days with no forecast (usually from the third day on, a day the center does not publish, or outside its season) are marked on the plot and the map as "Avalanche terrain, no forecast for this day", never as low hazard.
 - A forecast is replaced by the next one when the center publishes it (typically early morning); the trip forecast says which forecast each day used.
+- Only where 8 in or more of snow lies on that part of the route or on the steep slopes within 900 m above it, also outside the zones of the avalanche centers and in any season (then gray). Depth: Snow Stake's `values/depth/` (SNODAS, 1 km, daily), Open-Meteo's `snow_depth` beyond it, plus the forecast's new snow until then, less melt. Where no depth is known, the slope counts (without a forecast only from November to May).
 - Never imply that unflagged parts are safe: terrain data at 10–30 m misses small terrain traps, and forecasts cover whole regions. Always point to the avalanche center's forecast.
 
 Also flag any flash flood or blizzard warning the route passes through: simpler and more reliable than the terrain-based flags alone.

@@ -127,8 +127,8 @@ async function heights(list) {
 // ---- The trip worked out: samples with heights, times, forecast
 let land = null, turnLand = 0, risks = null, list = null, plan = null, weatherAt = null, turnPlan = 0, turnSky = 0, wake, skyState = "";
 async function work() {
-  const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = land = null; trouble("heights"); return show() }
-  const rough = JSON.parse(JSON.stringify(route.points, digits)), next = P.samples(rough, P.spacing(rough.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = land = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
+  const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = land = risks = null; trouble("heights"); return show() }
+  const rough = JSON.parse(JSON.stringify(route.points, digits)), next = P.samples(rough, P.spacing(rough.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = land = risks = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
   if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { land = null; ++turnLand; if (list) show(); const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = land = null }
   list = next; timing(); sky(); study(); shared.kept?.changed();
 }
@@ -145,12 +145,21 @@ const LONGEST = 200000, spotsIn = (z, all = 256 * 2 ** z) => s => trails.unit(s.
 async function inTurn(jobs, wide = 6) { let i = 0, bad = 0; await Promise.all(Array.from({ length: wide }, async () => { while (i < jobs.length) try { await jobs[i++]() } catch { bad++ } })); return bad }
 // The squares of terrain data within 950 m of a route
 function groundsNear(from) { const z = from.at(-1).d > 60000 ? 12 : 13, reach = 950 / (40075017 * Math.cos(from[0].lat * Math.PI / 180) / 256 / 2 ** z), need = new Set(); for (const [x, y] of from.map(spotsIn(z))) for (const a of [-reach, 0, reach]) for (const b of [-reach, 0, reach]) need.add(`${Math.floor((x + a) / 256)},${Math.floor((y + b) / 256)}`); return need }
-async function terrainOf(from, trees) {
+// Snow on the ground: a function that gives the depth in inches at a pixel of the world at zoom 7, near a sample, or null
+let depthFiles = new Map(), depthTime = 0;
+async function snowOf(from) {
+  if (Date.now() - depthTime > 3 * HOUR) { depthFiles = new Map(); depthTime = Date.now() }
+  const at = from.map(s => trails.unit(s.lat, s.lon).map(v => v / trails.SIDE / 2 ** trails.Z * 256 * 128)), near = 1.5, need = new Set(at.flatMap(([x, y], i) => H.charted(from[i].lat, from[i].lon) ? [-near, near].flatMap(a => [-near, near].map(b => `${Math.floor((x + a) / 256)}/${Math.floor((y + b) / 256)}`)) : [])), ask = n => fetch(H.DEPTH + n, { signal: AbortSignal.timeout(25000) });
+  const got = new Map(await Promise.all([...need].map(async k => { if (!depthFiles.has(k)) depthFiles.set(k, (async () => { const r = await ask(k + ".bin"); if (r.ok) return H.readDepth(await r.arrayBuffer()); if (r.status === 404 && (await ask("ok")).ok) return 0; throw Error(r.status) })()); try { return [k, await depthFiles.get(k)] } catch { depthFiles.delete(k); return [k, null] } })));   // a square without a file has no snow
+  let bad = false, model = null; if (from.some(s => !H.charted(s.lat, s.lon)) || [...got.values()].includes(null)) { const few = P.places(from, 8); try { const v = [].concat(await fetched(H.depthsAt(few))).map(a => H.modelDepth(a, Date.now())); model = d => v[few.reduce((b, p, i) => Math.abs(p.d - d) < Math.abs(few[b].d - d) ? i : b, 0)] } catch { bad = true } }
+  return { bad, at: (i, x, y) => { const v = H.charted(from[i].lat, from[i].lon) ? got.get(`${Math.floor(x / 256)}/${Math.floor(y / 256)}`) ?? null : null; return v === null ? model?.(from[i].d) ?? null : v === 0 ? 0 : H.depthIn(v, x, y) } };
+}
+async function terrainOf(from, trees, depths) {
   const z = from.at(-1).d > 60000 ? 12 : 13, spots = from.map(spotsIn(z)), cell = s => 40075017 * Math.cos(s.lat * Math.PI / 180) / 256 / 2 ** z, need = groundsNear(from);
   const at = [...need].map(k => k.split(",").map(Number)), x0 = Math.min(...at.map(t => t[0])), y0 = Math.min(...at.map(t => t[1])), w = Math.max(...at.map(t => t[0])) - x0 + 1, h = Math.max(...at.map(t => t[1])) - y0 + 1, grid = new Array(w * h).fill(null);
   const bad = await inTurn(at.map(([x, y]) => async () => { grid[(y - y0) * w + x - x0] = await groundAt(z, x, y) })), get = (x, y) => { const a = (x >> 8) - x0, b = (y >> 8) - y0; return a < 0 || b < 0 || a >= w || b >= h ? null : grid[b * w + a]?.[(y & 255) * 256 + (x & 255)] ?? null };
   const wooded = await trees.then(t => { const R = 6378137 * Math.PI, all = 256 * 2 ** z; return (x, y) => t.share(((x + .5) / all * 2 - 1) * R, (1 - (y + .5) / all * 2) * R) >= .6 }, () => undefined);   // without the tree cover, no slope counts as wooded
-  const out = []; for (let i = 0; i < from.length; i++) { out.push(H.ground(get, ...spots[i], cell(from[i]), wooded)); if (i % 300 === 299) await new Promise(r => setTimeout(r)) } return { out, bad };
+  const deep = await depths.catch(() => undefined), out = []; for (let i = 0; i < from.length; i++) { out.push(H.ground(get, ...spots[i], cell(from[i]), wooded, deep && ((x, y) => deep.at(i, (x + .5) / 2 ** (z - 7), (y + .5) / 2 ** (z - 7))))); if (i % 300 === 299) await new Promise(r => setTimeout(r)) } return { out, bad };
 }
 // Trees: land cover at 10 m from satellite pictures. out: the open share within 90 m of each sample; share(x, y): that of trees around a place in map meters, for the slopes above
 function coverOf(from) {
@@ -178,8 +187,8 @@ async function avalanchesOf(from) {
 }
 async function study() {
   if (!more || !list || !planning() || land && Date.now() - land.at < 30 * MINUTE) return; const mine = ++turnLand, from = list; if (from.at(-1).d > LONGEST) { land = { at: Date.now(), long: true }; return show() }
-  land = { at: Date.now(), loading: true }; const cover = treesOf(from), [t, trees, water, avy, warned] = await Promise.allSettled([terrainOf(from, cover), cover, streamsOf(from), avalanchesOf(from), warningsOf(from)]); if (mine !== turnLand) return;
-  const failed = [(t.reason || t.value.bad) && "terrain", trees.reason && "tree cover", (water.reason || water.value.bad) && "streams", (avy.reason || avy.value.used.some(z => z.missed)) && "avalanche forecasts", (warned.reason || warned.value.bad) && "warnings"].filter(Boolean);
+  land = { at: Date.now(), loading: true }; const cover = treesOf(from), depths = snowOf(from), [t, trees, water, avy, warned, deep] = await Promise.allSettled([terrainOf(from, cover, depths), cover, streamsOf(from), avalanchesOf(from), warningsOf(from), depths]); if (mine !== turnLand) return;
+  const failed = [(t.reason || t.value.bad) && "terrain", trees.reason && "tree cover", (deep.reason || deep.value.bad) && "snow depth", (water.reason || water.value.bad) && "streams", (avy.reason || avy.value.used.some(z => z.missed)) && "avalanche forecasts", (warned.reason || warned.value.bad) && "warnings"].filter(Boolean);
   land = { at: failed.length ? Date.now() - 28 * MINUTE : Date.now(), failed, zones: avy.value?.used ?? [], bulletins: avy.value?.bulletins ?? [], warned: warned.value?.list ?? [], facts: from.map((_, i) => ({ steep: [], on: false, ridge: false, canyon: false, ...t.value?.out[i], open: trees.value?.out[i] ?? null, water: !!water.value?.out[i], zone: avy.value?.out[i] ?? -1 })) }; show();
 }
 const winter = t => { const m = new Date(t).getMonth(); return m > 9 || m < 5 };
@@ -191,7 +200,7 @@ const sign = (kind, x = 0, y = 0, level = 0) => { const [, color, path, line, wh
   if (kind === "avalanche" && level) { const n = svg("text", { x: 8, y: -4.1, style: `font-size:9.5px;font-weight:700;text-anchor:middle;fill:${level > 3 ? "#fff" : "#04130c"};stroke:none` }); n.textContent = level; g.append(svg("circle", { cx: 8, cy: -7.5, r: 6, style: `fill:${H.DANGER[level][1]};stroke:${level > 4 ? "#fff" : "#04130c"};stroke-width:1.3` }), n) } return g };
 const badge = (kind, level) => { const b = svg("svg", { viewBox: "-12 -12 24 24", width: 26, height: 26, class: "badge", role: "img", "aria-label": H.KINDS[kind][0] + (kind === "avalanche" && level ? ` danger ${level}` : "") }); b.append(sign(kind, 0, 0, level)); return b };
 function paintRisks() {   // bands beside the route line, one color for each kind, with its sign at the longest
-  risky.forEach(l => l.remove()); risky = []; if (!risks) return; const signsAt = []; const kinds = ["unknown", "avalanche", "flood", "blizzard", "storm"].filter(k => risks.some(r => r.kind === k));
+  risky.forEach(l => l.remove()); risky = []; if (!risks || !list) return; const signsAt = []; const kinds = ["unknown", "avalanche", "flood", "blizzard", "storm"].filter(k => risks.some(r => r.kind === k));
   kinds.forEach((k, i) => { const part = risks.filter(r => r.kind === k).map(r => list.slice(Math.max(0, r.a - (r.a === r.b)), r.b + 2).map(s => [s.lat, s.lon])).filter(p => p.length > 1); const weight = 9 + (kinds.length - i) * 5; if (part.length && k === "unknown") risky.push(L.polyline(part, { renderer: riskPen, interactive: false, color: "#04130c", weight: weight + 3, opacity: .8, lineCap: "butt", lineJoin: "round" }).addTo(map));   // the gray dashes need a dark ground
     if (part.length) risky.push(L.polyline(part, { renderer: riskPen, interactive: false, color: k === "unknown" ? "#dfe8e3" : H.KINDS[k][1], weight, opacity: .9, lineCap: "butt", lineJoin: "round", ...(k === "unknown" ? { dashArray: "5 5" } : {}) }).addTo(map));
     if (!part.length) return; const top = Math.max(...risks.filter(r => r.kind === k).map(r => r.level)), worst = risks.filter(r => r.kind === k && r.level === top).map(r => list.slice(Math.max(0, r.a - (r.a === r.b)), r.b + 2).map(s => [s.lat, s.lon])).filter(p => p.length > 1), most = (worst.length ? worst : part).reduce((a, b) => P.long(b) > P.long(a) ? b : a), aside = (i - (kinds.length - 1) / 2) * 32;
@@ -212,7 +221,7 @@ function hazards() {   // in words, above the chart
   }
   if (weatherAt?.airless) note("Air quality could not be loaded.");
   if (!risks.length && !during.length) note("No hazard periods found.");
-  const p = el("p", { className: "soft" }, "Unmarked parts are not necessarily safe."), links = [...new Map(land.zones.map(z => [z.link, z])).values()], twice = z => links.filter(o => o.by === z.by).length > 1; if (land.facts.some(f => f.steep.length) && winter(plan.start)) { p.append(" Read the avalanche forecast: "); if (!links.length) links.push(list[0].lat > 49 ? { link: "https://avalanche.ca/", name: "Avalanche Canada" } : { link: "https://avalanche.org/", name: "avalanche.org" }); links.forEach((z, i) => p.append(i ? ", " : "", el("a", { href: z.link, target: "_blank", rel: "noopener", textContent: z.by && !twice(z) ? z.by : z.name }))); p.append(".") } out.push(p);
+  const p = el("p", { className: "soft" }, "Unmarked parts are not necessarily safe."), links = [...new Map(land.zones.map(z => [z.link, z])).values()], twice = z => links.filter(o => o.by === z.by).length > 1; if (risks.some(r => r.kind === "avalanche" || r.kind === "unknown") || land.facts.some(f => H.loaded(f).length) && winter(plan.start)) { p.append(" Read the avalanche forecast: "); if (!links.length) links.push(list[0].lat > 49 ? { link: "https://avalanche.ca/", name: "Avalanche Canada" } : { link: "https://avalanche.org/", name: "avalanche.org" }); links.forEach((z, i) => p.append(i ? ", " : "", el("a", { href: z.link, target: "_blank", rel: "noopener", textContent: z.by && !twice(z) ? z.by : z.name }))); p.append(".") } out.push(p);
   if (land.failed.length) out.push(el("p", { className: "wx", textContent: `Some hazards may be missing: ${land.failed.join(", ")} could not be loaded.` })); if (!FC.total(P.hours(list, plan, weatherAt.all).filter(Boolean), 1).whole || P.hours(list, plan, weatherAt.all).some(h => !h || h.storm === null)) note("The lightning forecast ends after about 8 days: later parts are not checked for it."); return out;
 }
 
@@ -352,7 +361,7 @@ function take(file, marks, name, recorded = false) {
   switchTo({ ...blank(), name: name.slice(0, 80), points, ...(recorded ? { recorded, start: P.again(times[0][1]) } : {}) });
 }
 // Shows another version of the open route, or another route, without moving the map
-function adopt(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = null; trouble("snap"); if (route.points.length < 2 && pane.open) pane.close(); paint(); if (planning()) work(); paintOthers() }
+function adopt(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = risks = null; trouble("snap"); if (route.points.length < 2 && pane.open) pane.close(); paint(); if (planning()) work(); paintOthers() }
 addEventListener("storage", e => { if (e.key === LEFT) { fresh(); if (listing()) catalog() } });
 // For sync (syncing.js)
 shared.routes = { plain, count: () => book.routes.length, read: () => { fresh(); return book.routes }, apply({ put, drop }) {
@@ -360,7 +369,7 @@ shared.routes = { plain, count: () => book.routes.length, read: () => { fresh();
   if (by.has(open)) adopt(by.get(open)); else if (gone.has(open)) adopt(blank()); else paintOthers(); book.open = route.id; save(); if (listing()) catalog();
 } };
 const listing = () => $("book").open && $("booktitle")?.textContent === "Routes";
-function switchTo(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
+function switchTo(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = risks = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
 const room = () => innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: pane.open ? [26, pane.offsetHeight + 40] : [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [(pane.open ? pane : $("low")).offsetWidth + 40, 90], paddingBottomRight: [80, 40] };
 function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...room(), maxZoom: 15 }) }
 function choose(got, title) {
@@ -380,7 +389,7 @@ document.addEventListener("units", show);
 shared.trips = { ids: () => book.routes.map(r => r.id), name: id => book.routes.find(r => r.id === id)?.name || "Route without a name", open: id => { const r = book.routes.find(q => q.id === id); if (r && r.id !== route.id) switchTo(r) }, show, get current() { return list?.whole && route.points.length > 1 && !route.points.some(p => p.how === "wait") ? route.id : null }, get kept() { return weatherAt?.kept ?? null }, get line() { return offline.thin(list) }, get list() { return list },
   async parts() {
     const from = list, id = route.id, z = from.at(-1).d > 60000 ? 12 : 13, short = from.at(-1).d <= LONGEST, zones = short ? await shared.zones() : [], in_ = [...new Set(from.map(s => H.zoneAt(zones, s.lat, s.lon)).filter(Boolean))];
-    return { id, live: [FC.along(P.places(from)), ...(offline.app?.full ? [air.along(P.places(from, 6))] : []), ...(short ? [H.ZONES, ...new Set(in_.flatMap(q => [H.product(q), H.centerOf(q.center)])), ...P.places(from, 8).flatMap(({ lat, lon }) => { const u = W.atPoint(lat, lon); return [u.us, ...(lat > 41.5 ? [u.canada] : [])] })] : [])].map(u => new URL(u).href), still: [...[...groundsNear(from)].map(k => `${offline.TERRAIN}${z}/${k.replace(",", "/")}.png`), ...(short ? [new URL(coverOf(from).url).href] : [])], line: offline.thin(from).map(p => p.map(v => +v.toFixed(4))) };
+    return { id, live: [FC.along(P.places(from)), ...(short ? [H.depthsAt(P.places(from, 8))] : []), ...(offline.app?.full ? [air.along(P.places(from, 6))] : []), ...(short ? [H.ZONES, ...new Set(in_.flatMap(q => [H.product(q), H.centerOf(q.center)])), ...P.places(from, 8).flatMap(({ lat, lon }) => { const u = W.atPoint(lat, lon); return [u.us, ...(lat > 41.5 ? [u.canada] : [])] })] : [])].map(u => new URL(u).href), still: [...[...groundsNear(from)].map(k => `${offline.TERRAIN}${z}/${k.replace(",", "/")}.png`), ...(short ? [new URL(coverOf(from).url).href] : [])], line: offline.thin(from).map(p => p.map(v => +v.toFixed(4))) };
   } };
 document.addEventListener("connection", () => { source = null; if (weatherAt) weatherAt.asked = 0; if (land) land.at = 0; if (list && !list.whole) work(); else { sky(); study() } });
 const CREDIT = 'Trails: <a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a>';

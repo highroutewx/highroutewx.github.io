@@ -41,13 +41,28 @@ globalThis.hazard = (() => {
     return { level, names: [...found], day };
   }
 
+  // ---- Snow on the ground, in inches. Snow Stake's numbers from NOAA's daily analysis (SNODAS), about 1 km, for the lower 48 and southern Canada: files for the squares of zoom 7, 258 x 258 with an edge of one
+  const NEED = 8, DEPTH = "https://snowstake.github.io/values/depth/", SIDE = 258, charted = (lat, lon) => lat >= 24.1 && lat <= 53.96 && lon >= -126.2 && lon <= -62.3;
+  async function readDepth(zipped) {
+    const b = new Uint8Array(await new Response(new Blob([zipped]).stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()), n = SIDE * SIDE; if (b.length !== 2 * n) throw Error("unreadable"); const v = new Uint16Array(n);
+    for (let i = 0; i < n; i++) v[i] = b[i] | b[n + i] << 8; for (let i = 0; i < n; i++) if (i % SIDE) v[i] += v[i - 1]; for (let i = SIDE; i < n; i++) v[i] += v[i - SIDE]; return v;
+  }
+  const depthIn = (v, x, y) => v[((Math.floor(y) & 255) + 1) * SIDE + (Math.floor(x) & 255) + 1] / 100;   // x, y: pixels of the whole world at zoom 7
+  // Elsewhere: the snow depth of the weather model at some places
+  const depthsAt = list => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: list.map(p => p.lat.toFixed(4)).join(), longitude: list.map(p => p.lon.toFixed(4)).join(), hourly: "snow_depth", forecast_days: 16, timeformat: "unixtime" });
+  const modelDepth = (a, now) => { const i = a.hourly.time.findLastIndex(t => t * 1000 <= now), v = a.hourly.snow_depth[Math.max(0, i)]; return v === null || v === undefined ? null : v * 39.37 };
+  /** New snow on the ground at each hour of a place's forecast, in inches: it melts by about 0.3 in a day for each degree above 34 °F. The snow that is there now is left as it is */
+  function piles(hours) { let on = 0; return hours.map(h => on = Math.max(0, on + h.snow / 2.54 - Math.max(0, h.temp - 34) * .3 / 24)) }
+  /** The steep slopes that can matter: with 8 in or more on them, or on the route here. An unknown depth counts */
+  const loaded = (f, more = 0) => { const here = f.snow ?? null, enough = v => v + more >= NEED; return here !== null && enough(here) ? f.steep : f.steep.filter(s => s.snow === undefined || s.snow === null || enough(s.snow)) };
+
   // ---- The terrain at each sample. get(x, y): height at a whole cell of the terrain data, or null; spots: the samples in cells; cell: meters in one there
   const DIRS = Array.from({ length: 16 }, (_, i) => [Math.sin(i * 22.5 * RAD), -Math.cos(i * 22.5 * RAD), i * 22.5]);
   const STEEP = Math.tan(30 * RAD), CLIFF = Math.tan(62 * RAD), REACH = Math.tan(22 * RAD), FAR = 900;
   function slope(get, x, y, cell) { const a = get(x - 1, y), b = get(x + 1, y), c = get(x, y - 1), d = get(x, y + 1); if (a === null || b === null || c === null || d === null) return null; const ex = (b - a) / 2 / cell, ey = (d - c) / 2 / cell; return { tan: Math.hypot(ex, ey), faces: (Math.atan2(-ex, ey) / RAD + 360) % 360 } }
-  function ground(get, sx, sy, cell, wooded = () => false) {
-    const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z, px, py) => { const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); const had = steep.get(k); if (!had) steep.set(k, { aspect, h: z, wooded: wooded(px, py) }); else if (had.wooded && !wooded(px, py)) had.wooded = false };
-    let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j), x + i, y + j) } }
+  function ground(get, sx, sy, cell, wooded = () => false, snow = () => null) {   // snow(x, y): its depth there in inches, or null
+    const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z, px, py, on = false) => { const deep = snow(px, py); const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); const had = steep.get(k); if (!had) steep.set(k, { aspect, h: z, wooded: wooded(px, py), snow: deep, on }); else { if (had.wooded && !wooded(px, py)) had.wooded = false; if (on) had.on = true; had.snow = had.snow === null || deep === null ? null : Math.max(had.snow, deep) } };
+    let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j), x + i, y + j, true) } }
     const pace = Math.max(cell, 18), around = DIRS.map(() => ({})), near = (v, m) => Math.abs(v - m) <= pace / 2;
     DIRS.forEach(([dx, dy, way], n) => {   // looking out to 900 m: slopes that could release and run down to here, without a rise in between
       let high = -Infinity; for (let d = pace; d <= FAR; d += pace) {
@@ -57,7 +72,7 @@ globalThis.hazard = (() => {
       }
     });
     let ridge = false, canyon = false; for (let n = 0; n < 8; n++) { const a = around[n], b = around[n + 8]; if (a.wide <= -45 && b.wide <= -45) ridge = true; if (a.close >= 45 && b.close >= 45) canyon = true }
-    return { steep: [...steep.values()], on, ridge, canyon };
+    return { steep: [...steep.values()], on, ridge, canyon, snow: snow(x, y) };
   }
 
   // ---- Periods of hazard. facts per sample: { steep, on, ridge, canyon, open: share without trees or null, water: at a stream, zone: number of the avalanche zone or -1 }
@@ -81,10 +96,11 @@ globalThis.hazard = (() => {
   const HEAT = [95, 105], COLD = [-18, -35];   // cold: about where frostbite takes 30 and 10 minutes. Heat: under the advisories' usual 100 and 110, as the sun and the effort add to it
   const exposed = f => f && (f.ridge || f.open !== null && f.open >= .85);
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
+  // snowy(t): whether it is the season, for places where the snow depth is not known
   /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */
   function periods(list, plan, all, facts, bulletins, snowy, weather) {
     const moments = []; list.forEach((s, i) => { moments.push([i, plan.arrive[i]]); for (let t = plan.arrive[i] + 15 * 60e3; t < plan.leave[i]; t += 15 * 60e3) moments.push([i, t]); if (plan.leave[i] > plan.arrive[i]) moments.push([i, plan.leave[i]]) });
-    const place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
+    const heaps = new Map(), fresh = (d, t) => { const p = place(d); if (!heaps.has(p)) heaps.set(p, piles(p.hours)); const h = heaps.get(p); return h[Math.max(0, Math.min(h.length - 1, Math.floor((t - p.hours[0].t) / HOUR)))] }, place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
     const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
     const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
       let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = 0; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
@@ -93,7 +109,8 @@ globalThis.hazard = (() => {
     };
     for (const [i, t] of moments) {
       const f = facts[i]; if (!f) continue;
-      if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
+      const steep = f.steep.length ? loaded(f, fresh(list[i].d, t)) : [];
+      if (steep.length) { const where = steep.some(s => s.on ?? f.on) ? "on a steep slope" : "below steep slopes", sure = steep.some(s => (s.snow ?? f.snow ?? null) !== null), b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, steep, t); if (m === null) { if (sure || snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
       const w = weather(all, list[i].d, t); if (!w) continue; const like = w.temp === null ? 60 : feels(w.temp, w.wind, w.humid), hot = like >= HEAT[1] ? 2 : like >= HEAT[0] ? 1 : 0, icy = like <= COLD[1] ? 2 : like <= COLD[0] ? 1 : 0;
       if (hot || icy) { put(hot ? "heat" : "cold", hot || icy, i, t, []); const p = open.get(hot ? "heat" : "cold"); p.peak = hot ? Math.max(p.peak ?? like, like) : Math.min(p.peak ?? like, like) }
       if (Math.round(w.aqi) >= air.BAD[0]) { put("air", w.aqi >= air.BAD[1] - .5 ? 2 : 1, i, t, []); const p = open.get("air"); p.aqi = Math.max(p.aqi ?? 0, Math.round(w.aqi)) }
@@ -104,5 +121,5 @@ globalThis.hazard = (() => {
     }
     return out.sort((a, b) => a.from - b.from);
   }
-  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, slope, ground, periods, exposed, feels };
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, DEPTH, charted, readDepth, depthIn, depthsAt, modelDepth, piles, loaded, slope, ground, periods, exposed, feels };
 })();
