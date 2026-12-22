@@ -97,14 +97,20 @@
   const CHILL = "ffffff7f007f8c0d8799198ea52696b2339dbf40a5cc4cadd959b4e566bcf272c3ff7fcbe6e6e6ccccccb1b1b19b9b9b8181816666664c4c4c3636361b1b1b0505051a00003300004d0000660000800000990000b30000cc0000e60000ff0000ff1a00ff3300ff4d00ff6600ff8000ff9900ffb300ffcc00ffe600ffff00e6ff00ccff00b3ff0099ff0080ff0066ff004dff0033ff001aff0000ff0000ea0a00d41300bf1d00aa2600953000803a006a4300554d004056002a6000156900007300007d000d7a001a8100268800338f004096004c9d0059a40066ab0073b20080b9008cc00099c700a6ce00b2d500bfdc00cce300d9ea00e6f100f2f800ffff", COLD = new Map(Array.from({ length: CHILL.length / 6 }, (_, i) => [parseInt(CHILL.slice(i * 6, i * 6 + 6), 16), i < 61 ? -91.1 + i : -30.6 + (i - 61) / 2]));
   const TOPS = [[-22, [214, 222, 236], 0], [-32, [206, 212, 236], 90], [-42, [176, 164, 240], 170], [-52, [150, 98, 232], 215], [-62, [214, 64, 196], 235], [-72, [255, 104, 110], 245], [-85, [255, 214, 90], 255]];
   const top = t => { let i = 0; while (i < TOPS.length - 2 && t < TOPS[i + 1][0]) i++; const [a, c, p] = TOPS[i], [b, d, q] = TOPS[i + 1], f = Math.min(1, Math.max(0, (t - a) / (b - a))); return [...c.map((v, k) => v + (d[k] - v) * f), p + (q - p) * f] };
-  // The service mixes neighboring colors of its scale, so the nearest one counts. Gray stands for warm ground and also for tops near -75 °C: it is a cold top only where it borders on dark red, its neighbor in the scale
+  // The service mixes neighboring colors of its scale, so the nearest one counts. Gray stands for warm ground and also for tops near -75 °C: it is a cold top only where cold colors surround it
   const HUES = [...COLD].map(([c, t]) => [c >> 16, c >> 8 & 255, c & 255, t]).filter(([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) > 14), known = new Map();
   const chill = (r, g, b) => { const key = r << 16 | g << 8 | b; let t = known.get(key); if (t === undefined) { let best = 1e9; for (const [x, y, z, at] of HUES) { const d = (r - x) ** 2 + (g - y) ** 2 + (b - z) ** 2; if (d < best) { best = d; t = at } } if (known.size > 2e5) known.clear(); known.set(key, t) } return t };
   function cloudTops(data, wide) {
-    const n = data.length / 4, temps = new Float32Array(n).fill(99), gray = i => -70.6 - data[i * 4] / 25.6, near = (i, k) => temps[i] === 98 && (cold[k] || data[k * 4] > 18 && data[k * 4] < 140 && data[k * 4 + 1] < 12 && data[k * 4 + 2] < 12 && data[k * 4 + 3] > 100), cold = new Uint8Array(n), mark = i => { temps[i] = gray(i); cold[i] = 1 };
+    const n = data.length / 4, temps = new Float32Array(n).fill(99), seen = new Uint8Array(n);
     for (let i = 0; i < n; i++) { const [r, g, b, a] = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]; if (a > 100) temps[i] = Math.max(r, g, b) - Math.min(r, g, b) > 14 ? Math.abs(g - b) < 22 && g > r + 8 && g > 130 ? -19 : chill(r, g, b) : 98 }
-    for (let i = 0; i < n; i++) if (temps[i] === 98 && (i % wide && near(i, i - 1) || i >= wide && near(i, i - wide))) mark(i);
-    for (let i = n - 1; i >= 0; i--) if (temps[i] === 98 && ((i + 1) % wide && near(i, i + 1) || i + wide < n && near(i, i + wide))) mark(i);
+    // An area of one kind as a whole, and the temperatures around it: single mixed pixels, as at the edge of the satellite's view, do not count for much
+    const areas = (kind, done) => { seen.fill(0); for (let from = 0; from < n; from++) if (!seen[from] && kind(temps[from])) {
+      const part = [from], round = []; seen[from] = 1;
+      for (let q = 0; q < part.length; q++) { const i = part[q], x = i % wide; for (const k of [x ? i - 1 : -1, x < wide - 1 ? i + 1 : -1, i - wide, i + wide]) if (k >= 0 && k < n && !seen[k]) { if (kind(temps[k])) { seen[k] = 1; part.push(k) } else round.push(temps[k]) } }
+      done(part, round) } }, most = (round, cold) => round.filter(t => t < cold).length * 2 > round.length;
+    areas(t => t === 98, (part, round) => { if (most(round.filter(t => t < 90), -58)) for (const i of part) temps[i] = -70.6 - data[i * 4] / 25.6 });
+    // The coldest colors are also what others mix to: they count only inside other very cold tops
+    areas(t => t < -79.7, (part, round) => { if (round.length && !most(round, -64)) { const t = round.sort((a, b) => a - b)[round.length >> 1]; for (const i of part) temps[i] = t } });
     for (let i = 0; i < n; i++) data.set(top(temps[i]), i * 4); return data;
   }
   // Its times are spans with gaps: "from/to/PT10M,from/to/PT10M"

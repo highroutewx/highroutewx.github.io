@@ -77,7 +77,11 @@ same([spot.hours.length, spot.hours[0].kind, spot.hours[30].kind, spot.hours[30]
 const cold = F.readSpot({ hourly: { time: time.slice(0, 1), temperature_2m_best_match: [15], precipitation_best_match: [.3], snowfall_best_match: [0], weather_code_best_match: [71] } }, run).hours[0]; same([cold.kind, +cold.snow.toFixed(2)], [2, .21]);   // a trace in the cold is snow
 same(F.readSpot({ hourly: { time: time.slice(0, 2), temperature_2m: [40, 40], cloud_cover_ncep_nbm_conus: [30, null], cloud_cover_best_match: [90, 80] } }, run).hours.map(h => h.sky), [30, 80]);
 { const px = (...list) => new Uint8ClampedArray(list.flatMap(c => [...c, 255])), clear = d => Array.from({ length: d.length / 4 }, (_, i) => d[i * 4 + 3] < 100);
-  same(clear(W.cloudTops(px([144, 144, 144], [80, 250, 3], [0, 255, 255], [90, 90, 90], [77, 0, 0], [90, 90, 90]), 6)), [true, false, true, false, false, false]); same(clear(W.cloudTops(px([90, 90, 90], [90, 90, 90]), 2)), [true, true]) }   // ground is clear, a top of -44 °C is not
+  same(clear(W.cloudTops(px([144, 144, 144], [80, 250, 3], [0, 255, 255]), 3)), [true, false, true]);
+  // Gray: a cold top inside dark red, warm ground inside light blue even where one mixed pixel is red
+  { const g = [90, 90, 90], red = [77, 0, 0], sea = [0, 255, 255], at = (...rows) => clear(W.cloudTops(px(...rows.flat()), 4)); same(at([red, red, red, red], [red, g, g, red], [red, red, red, red]).some(Boolean), false); same(at([sea, red, sea, sea], [sea, g, g, sea], [sea, sea, sea, sea]).slice(5, 7), [true, true]) }
+  // One pixel of the coldest color on open ground is a mix, not a cloud
+  same(clear(W.cloudTops(px([0, 255, 255], [0, 255, 255], [0, 255, 255], [0, 255, 255], [178, 51, 157], [0, 255, 255], [0, 255, 255], [0, 255, 255], [0, 255, 255]), 3)), Array(9).fill(true)); same(clear(W.cloudTops(px([90, 90, 90], [90, 90, 90]), 2)), [true, true]) }   // ground is clear, a top of -44 °C is not
 same(F.official(39.5, -105.123456), { page: "https://forecast.weather.gov/MapClick.php?lat=39.5&lon=-105.1235", ask: "https://api.weather.gov/points/39.5,-105.1235" });
 same(F.readSpot({ hourly: { time: time.slice(0, 1), temperature_2m: [40], precipitation: [2], snowfall: [0], weather_code: [61], wind_speed_10m: [4] } }, run).hours.map(h => [h.temp, h.kind, h.wind, h.storm]), [[40, 0, 4, null]]);   // Alaska: one model, plain names
 
