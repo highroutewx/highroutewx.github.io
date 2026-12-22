@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id), W = weather, MINUTE = 60e3;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
 const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", sky: "color", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
-if (set.on.fronts === undefined) set.on.fronts = true;
+if (set.on.fronts === undefined) set.on.fronts = true; set.air ??= "aqi"; set.keys ??= false;
 for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;   // heights and precipitation each have a unit of their own
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const looping = () => live("radar") || live("satellite");   // they share the clock and the player
@@ -13,14 +13,17 @@ const fetched = async (url, kind = "json") => { const r = await fetch(url, { sig
 
 const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 16, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);
-map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";
+map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; map.createPane("air").style.cssText = "z-index:288;pointer-events:none"; map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";
 ["recent", "cover", "warnings", "radar", "lightning"].forEach((p, i) => { map.createPane(p).style.cssText = `z-index:${290 + i * 10};pointer-events:none` });
 
 // ---- What could not be loaded: said until it works again, as an empty layer looks like good weather
 const troubles = new Map();
 const sayings = but => [...troubles].filter(([k]) => k !== but && (!troubles.has("offline") || /^(offline|store|snap|import|place)$/.test(k))).map(([, t]) => t);   // without a connection, one line says it for all layers
 function trouble(what, text) { text ? troubles.set(what, text) : troubles.delete(what); const all = sayings(); $("say").textContent = all.join(" "); $("say").className = all.some(t => /not/.test(t)) ? "bad" : ""; low() }
-function low() { $("low").hidden = set.mode === "now" && !looping() && !live("lightning") && !live("recent") && !live("fronts") && !live("avalanche") && !troubles.size }
+function low() {
+  const names = looping() && (live("satellite") || set.kind === "type") || ["lightning", "fronts", "avalanche"].some(live), more = looping() || live("recent") || live("air") || troubles.size > 0;
+  $("low").hidden = set.mode === "now" && !names && !more; $("keys").hidden = !names; $("keys").setAttribute("aria-expanded", set.keys); document.body.classList.toggle("keys", set.keys); $("low").classList.toggle("slim", set.mode === "now" && !more && !set.keys);
+}
 
 // ---- Pictures of the area in view, one for each layer and time
 const view = () => { const s = map.getSize(), b = map.getPixelBounds(), at = p => map.options.crs.project(map.unproject(p)), a = at(b.getBottomLeft()), c = at(b.getTopRight()); return { box: [a.x, a.y, c.x, c.y], size: [s.x, s.y], bounds: map.getBounds() } };
@@ -48,7 +51,7 @@ function still(name, pane, opacity, urls) {
   return async function draw() {
     const mine = ++turn;
     if (!live(name)) { shown.forEach(p => p.remove()); shown = []; trouble(name); return }
-    const v = view(), wait = setTimeout(() => { if (mine === turn) trouble(name, `Loading ${name === "recent" ? set.what : name}…`) }, 1200);
+    const v = view(), wait = setTimeout(() => { if (mine === turn) trouble(name, `Loading ${name === "recent" ? set.what : name === "air" ? set.air === "smoke" ? "smoke" : "air quality" : name}…`) }, 1200);
     let list;
     try { list = await urls(v) } catch { clearTimeout(wait); if (mine === turn) trouble(name, WHAT[name]); return }
     if (mine !== turn) return clearTimeout(wait);
@@ -58,7 +61,7 @@ function still(name, pane, opacity, urls) {
     trouble(name, done.some(d => d.status === "rejected") ? WHAT[name] : "");
   };
 }
-const WHAT = { satellite: "Satellite could not be loaded.", fronts: "Fronts could not be loaded.", warnings: "Some warnings could not be loaded.", lightning: "Lightning could not be loaded.", radar: "Radar could not be loaded.", get recent() { return `Recent ${set.what} could not be loaded.` } };
+const WHAT = { get air() { return `${set.air === "smoke" ? "Smoke" : "Air quality"} could not be loaded.` }, satellite: "Satellite could not be loaded.", fronts: "Fronts could not be loaded.", warnings: "Some warnings could not be loaded.", lightning: "Lightning could not be loaded.", radar: "Radar could not be loaded.", get recent() { return `Recent ${set.what} could not be loaded.` } };
 // A blank picture of the warnings is believed only if the service also says that there are none in view; otherwise it is asked again
 async function blank(blob) {
   const m = await createImageBitmap(blob), c = Object.assign(document.createElement("canvas"), { width: m.width, height: m.height }), x = c.getContext("2d", { willReadFrequently: true });
@@ -105,6 +108,26 @@ function frontKey(chart) {
   $("frontkey").hidden = !live("fronts"); if (!live("fronts")) return; const C = fronts.COLORS, line = c => { const i = swatch(c); i.style.width = "15px"; return i };
   $("frontkey").replaceChildren(el("div", { className: "key types" }, el("span", { textContent: chart === undefined ? "Loading fronts…" : chart === null ? "The fronts forecast covers 2 days only." : `Fronts ${chart.ahead ? "forecast for" : "at"} ${new Date(chart.valid).toLocaleString([], { weekday: "short", hour: "numeric" })}` }), ...(chart ? [["Cold", C.cold], ["Warm", C.warm], ["Stationary", C.cold, C.warm], ["Occluded", C.occluded], ["Trough", C.trough]].map(([name, ...c]) => el("span", {}, el("u", {}, ...c.map(line)), name)) : [])));
 }
+
+// ---- Air quality, as measured, and the smoke of wildfires, as a model has it for this hour
+let airTime = null, airNote = "";
+const drawAir = still("air", "air", .55, async v => {
+  const what = set.air, sharp = Math.min(2, devicePixelRatio || 1), c = document.createElement("canvas"), x = c.getContext("2d"), blob = async () => [URL.createObjectURL(await new Promise(r => c.toBlob(r)))], done = (time, note) => { if (what === set.air && live("air")) { airTime = time; airNote = note; airKey() } };
+  if (what === "smoke") {
+    const t = Math.round(Date.now() / 36e5) * 36e5, cells = forecast.cellsOf(v, 2), [got] = forecast.readCanada.smoke([forecast.whole(await fetched(forecast.coverage(forecast.CANADA.smoke()[0][0], v, cells, t), "arrayBuffer"))], cells), image = new ImageData(cells.cols, cells.rows);
+    forecast.paint("smoke", [got], image.data); c.width = cells.cols; c.height = cells.rows; x.putImageData(image, 0, 0); done(t, got.some(n => n >= 3) ? "" : "No wildfire smoke here."); return blob();
+  }
+  const b = v.bounds, { time, list } = air.areas(await fetched(air.measured(b, (b.getEast() - b.getWest()) / v.size[0]))), mid = map.getCenter().lng, o = map.latLngToContainerPoint(b.getNorthWest()); c.width = v.size[0] * sharp; c.height = v.size[1] * sharp; x.scale(sharp, sharp);
+  for (const { level, polygons } of list) { x.beginPath(); for (const ring of polygons.flat()) ring.forEach(([lon, lat], i) => { while (lon < mid - 180) lon += 360; while (lon > mid + 180) lon -= 360; const p = map.latLngToContainerPoint([lat, lon]); x[i ? "lineTo" : "moveTo"](p.x - o.x, p.y - o.y) }); x.globalCompositeOperation = "destination-out"; x.globalAlpha = 1; x.fill("evenodd"); x.globalCompositeOperation = "source-over"; x.globalAlpha = level ? 1 : .2; x.fillStyle = air.LEVELS[level][2]; x.fill("evenodd") }
+  done(time, !list.length ? "Not measured here." : Date.now() - time > 4 * 36e5 ? "These measurements are old." : ""); return blob();
+});
+// The same key serves the forecast, which has a time of its own
+function airKey() {
+  const on = live("air"), later = set.mode === "forecast" && set.ahead === "air", smoke = set.air === "smoke"; $("airpart").hidden = !on && !later; if (!on && !later) return;
+  $("airname").replaceChildren(smoke ? "Smoke" : "Air quality", ...(on ? [el("small", { textContent: airTime ? clock(airTime) : "" })] : []));
+  $("airlist").replaceChildren(el("div", { className: "key" }, ...(smoke ? air.SMOKE.map(([, c], i) => [c, ["Light", "", "", "", "", "Heavy"][i]]) : air.LEVELS.map(([from, , c]) => [c, from ? String(from) : "0"])).map(([c, t]) => el("span", {}, swatch(c), t)), ...(smoke ? [] : [el("span", { textContent: "AQI" })])), ...(on && airNote ? [el("p", { className: "soft", textContent: airNote })] : []));
+}
+function airLayer() { airTime = null; airNote = ""; airKey(); drawAir() }
 
 // ---- What fell in the last hours or days: one of rain, snow and hail at a time
 const HAILS = [[.25, "#fff3a0"], [.5, "#ffd24a"], [.75, "#ff9d2e"], [1, "#ff5a36"], [1.5, "#e0218a"], [2, "#a03cff"], [3, "#ffffff"]], RAINS = [[2, "#a7caff"], [5, "#7aacfe"], [10, "#32a4ee"], [20, "#1ecadd"], [30, "#29e4d4"], [40, "#3cf6c0"], [50, "#7dfe82"], [60, "#f8f800"], [80, "#fe4500"], [100, "#b80000"]];
@@ -278,7 +301,7 @@ async function drawStations() {
     L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html: `${s.wind && s.from !== null ? pointer(s.from, s.wind) : ""}<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${s.wind ? `<span>${u.wind(s.wind)}</span>` : ""}</div>` }), title: name, alt: name }).on("click", () => station(s)).addTo(spots);
   }
 }
-const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 40), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
+const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
   tap++;
   const u = W.units(set.metric), rows = [], add = (a, b) => rows.push(el("dt", { textContent: a }), el("dd", { textContent: b })), title = el("h2", { textContent: s.name || s.id });
@@ -320,6 +343,7 @@ map.on("click", async e => {
 // ---- Color keys
 const swatch = c => { const i = el("i"); i.style.background = c; return i };
 function radarKey() {
+  low();
   $("radarkey").replaceChildren(set.kind === "type"
     ? el("div", { className: "key types" }, ...[["Rain", "rain"], ["Mix", "mix"], ["Snow", "snow"], ["Freezing rain", "freezing"], ["Hail", "hail"]].map(([t, k]) => [t, ...(k === "hail" ? [0] : [0, 3, 5, 8, 10, 13]).map(i => `rgb(${W.SHADES[k][i]})`)]).map(([t, ...c]) => el("span", {}, el("u", {}, ...c.map(swatch)), t)), el("span", {}, swatch(""), "No radar"))
     : el("div", { className: "key" }, ...[["#98cbff", .1], ["#0098ff", 1], ["#00ff66", 2], ["#00cb00", 4], ["#009800", 8], ["#006600", 12], ["#ffff00", 16], ["#ffcb00", 24], ["#ff9800", 32], ["#ff6600", 50], ["#ff0000", 64], ["#ff0098", 100]].map(([c, mm]) => el("span", {}, swatch(c), String(set.cm ? mm : +(mm / 25.4).toFixed(mm < 1 ? 3 : mm < 13 ? 2 : 1)).replace(/^0\./, "."))), el("span", { textContent: set.cm ? "mm/h" : "in/h" })));
@@ -353,24 +377,35 @@ function loop() {
   if (!live("satellite")) { clearSky(true); trouble("satellite") }
   times = []; area = null; radarTimes();
 }
-const DRAW = { recent, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() } };
-for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 761 ? "Sat" : "Satellite"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"]]) {
-  const b = el("button", { textContent, ...(k === "satellite" ? { title: "Satellite", ariaLabel: "Satellite" } : k === "avalanche" ? { title: "Avalanche danger", ariaLabel: "Avalanche danger" } : {}), onclick() { set.on[k] = !set.on[k]; keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); low() };
+const DRAW = { recent, radar: loop, satellite: loop, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() }, air: airLayer };
+for (const [k, textContent] of [["radar", "Radar"], ["satellite", innerWidth < 761 ? "Sat" : "Satellite"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"], ["air", "Air"]]) {
+  const b = el("button", { textContent, ...(k === "satellite" ? { title: "Satellite", ariaLabel: "Satellite" } : k === "avalanche" ? { title: "Avalanche danger", ariaLabel: "Avalanche danger" } : k === "air" ? { title: "Air quality and smoke", ariaLabel: "Air quality and smoke" } : {}), onclick() { set.on[k] = !set.on[k]; keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar" || k === "satellite") loopPanel(); low() };
   b.dataset.k = k; $("layers").append(b); paint();
 }
 $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $("info").onclick = () => $("about").showModal(); $("aboutclose").onclick = () => $("about").close();
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
 const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => menu($("menu").hidden); map.on("mousedown touchstart", () => menu(false));
+$("keys").onclick = () => { set.keys = !set.keys; keep(); low() };
+choice("airwhat", [["aqi", "AQI"], ["smoke", "Smoke"]], "air", () => { airLayer(); document.dispatchEvent(new Event("air")) });
+// On phones the rows of layers slide sideways; their end fades as long as there is more
+const rows = ["layers", "aheads"].map($), edges = () => rows.forEach(r => r.classList.toggle("end", r.scrollLeft + r.clientWidth >= r.scrollWidth - 4)); rows.forEach(r => { r.onscroll = edges; r.addEventListener("click", e => e.target.closest("button")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })) }); map.on("resize", edges);
+document.addEventListener("mode", () => { rows.forEach(r => { const on = r.querySelector("[aria-pressed=true]"); if (r === rows[1] && on) r.scrollLeft = on.offsetLeft - r.offsetLeft - 60 }); edges() });
+// Full screen, on phones: only the map. The app hides the bars of the phone too, browsers do where they can
+const bare = on => {
+  document.body.classList.toggle("bare", on); $("bare").setAttribute("aria-pressed", on); $("bare").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); $("bare").title = on ? "Leave full screen" : "Full screen"; menu(false);
+  if (offline.app?.full) offline.app.full(on); else if (on) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => { }); else if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+};
+$("bare").onclick = () => bare(!document.body.classList.contains("bare")); document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("bare")) bare(false) });
 let me = null;
 $("where").onclick = () => { trouble("place", "Finding your location…"); map.locate({ setView: true, maxZoom: Math.max(10, map.getZoom()), enableHighAccuracy: true, maximumAge: 30000, timeout: 40000 }) };   // by GPS, as there may be no signal for anything else
 map.on("locationfound", e => { trouble("place"); me?.remove(); me = L.circleMarker(e.latlng, { radius: 7, color: "#fff", weight: 2, fillColor: "#3fdc97", fillOpacity: 1, interactive: false }).addTo(map) });
 map.on("locationerror", () => { trouble("place", "Your location is not available."); setTimeout(() => trouble("place"), 6000) });
 
-let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawStations(); drawLightning(); drawFronts(); if (live("recent")) drawRecent() }, 350) };
+let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawStations(); drawLightning(); drawFronts(); if (live("recent")) drawRecent(); if (live("air")) drawAir() }, 350) };
 map.on("moveend resize", moved);
 choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey(); clearSky(true); times = live("radar") ? times : []; area = null; radarTimes() }); skyKey(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
 // New data, only while someone is looking
-let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
+let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent(); if (live("air")) drawAir() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
 document.addEventListener("connection", () => { if (offline.off()) return; fresh(); setTimeout(() => { if (troubles.size) fresh() }, 8000) });   // the first tries may come too early
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > 2 * MINUTE) fresh(); if (document.hidden) stop() });

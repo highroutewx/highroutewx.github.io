@@ -43,12 +43,23 @@ KEPT = "JSON.parse(HighRouteApp.kept())"
 print(adb("install", "-r", sys.argv[1])); shell("input keyevent 82")
 print(shell("cmd overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole")); time.sleep(6)   # a camera in the screen
 start(); time.sleep(30); look("start")
-check("page is open", page("document.querySelectorAll('#layers button').length") == 8, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
+check("page is open", page("document.querySelectorAll('#layers button').length") == 9, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
 check("the page stays clear of the bars", page("innerHeight*devicePixelRatio") < int(re.search(r"x(\d+)", shell("wm size")).group(1)) - 40)
 check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
 check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
 page("document.getElementById('about').showModal()"); shell("input keyevent 4"); time.sleep(2)
 check("Back closes a window", page("document.getElementById('about').open") is False and APP in front())
+
+# Full screen: the page gets the whole screen, and Back leaves it
+tall = int(re.search(r"x(\d+)", shell("wm size")).group(1)); page("document.getElementById('bare').click()"); time.sleep(3); look("full")
+check("full screen fills the screen", page("innerHeight*devicePixelRatio") > tall - 10, str(page("innerHeight*devicePixelRatio")) + " of " + str(tall))
+shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page("innerHeight*devicePixelRatio") < tall - 40 and APP in front())
+
+# A long press on the map opens the forecast of the spot, a tap does not
+page("[...document.querySelectorAll('#mode button')][1].click()"); time.sleep(3); shell("input tap 540 1150"); time.sleep(3)
+check("a tap opens no forecast", page("!!document.querySelector('.spotf')") is False)
+shell("input swipe 540 1150 540 1150 1200"); check("a long press opens the forecast", until("!!document.querySelector('.spotf table')", 30)); look("spot")
+page("map.closePopup();[...document.querySelectorAll('#mode button')][0].click()"); time.sleep(2)
 
 # Where am I: Android asks once, then the map goes there
 adb("emu", "geo", "fix", "-105.7770", "39.7980"); page("document.getElementById('where').click()", True); time.sleep(4); look("place")
@@ -81,7 +92,7 @@ page("document.querySelector('#trip .shut').click();document.getElementById('off
 # Without a connection
 shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable"); time.sleep(4)
 shell(f"am force-stop {APP}"); start(); time.sleep(15); look("offline")
-check("opens without a connection", page("document.querySelectorAll('#layers button').length") == 8 and page(f"{KEPT}.online") is False)
+check("opens without a connection", page("document.querySelectorAll('#layers button').length") == 9 and page(f"{KEPT}.online") is False)
 check("the route opens there too", page(OPEN) is True and until(READY, 40)); time.sleep(4); look("offline-route"); gone = page(WORDS)
 said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
 check("nothing of the route is missing", "could not be" not in page("document.getElementById('trip').textContent"), page("document.getElementById('trip').textContent")[:600])

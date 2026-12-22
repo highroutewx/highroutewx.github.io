@@ -11,6 +11,8 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowManager;
+import android.view.WindowInsetsController;
 import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.RenderProcessGoneDetail;
@@ -34,6 +36,7 @@ public class Main extends Activity {
     WebView page;
     Keep keep;                      // the copies for when there is no connection
     ValueCallback<Uri[]> choosing;  // the page waiting for a file
+    boolean full;   // only the map, without the phone's bars
     GeolocationPermissions.Callback asking;   // the page waiting to know where it is
     boolean failed;
 
@@ -61,18 +64,40 @@ public class Main extends Activity {
         // The page stays clear of the bars, the camera and the keyboard
         frame.setOnApplyWindowInsetsListener((v, in) -> {
             if (Build.VERSION.SDK_INT >= 30) {
-                Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                Insets i = in.getInsets(full ? WindowInsets.Type.ime() : WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
                 v.setPadding(i.left, i.top, i.right, i.bottom);
                 return WindowInsets.CONSUMED;
             }
-            v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            if (full) v.setPadding(0, 0, 0, 0);
+            else v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
             return in.consumeSystemWindowInsets();
         });
         setContentView(frame);
-        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
-        else getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams look = getWindow().getAttributes();
+            look.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(look);
+        }
+        setBars();
         if (state == null || page.restoreState(state) == null) page.loadUrl(HOME);
     }
+
+    /** In full screen the status and navigation bars are hidden, and a swipe from the edge shows them for a moment. */
+    void setBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            getWindow().setDecorFitsSystemWindows(false);
+            WindowInsetsController bars = getWindow().getInsetsController();
+            if (bars == null) return;
+            bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            if (full) bars.hide(WindowInsets.Type.systemBars()); else bars.show(WindowInsets.Type.systemBars());
+        } else getWindow().getDecorView().setSystemUiVisibility((full ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : 0) | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
+        getWindow().getDecorView().requestApplyInsets();
+    }
+
+    /** They can come back with the keyboard or another window */
+    @Override public void onWindowFocusChanged(boolean here) { super.onWindowFocusChanged(here); if (here && full) setBars(); }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
@@ -83,9 +108,9 @@ public class Main extends Activity {
     @Override protected void onResume() { super.onResume(); page.onResume(); }
     @Override protected void onDestroy() { super.onDestroy(); page.destroy(); }
 
-    /** Back closes an open window of the page first, then goes back in it, then leaves the app. */
+    /** Back closes an open window of the page first, then leaves full screen, then goes back in it, then leaves the app. */
     @Override public void onBackPressed() {
-        page.evaluateJavascript("(()=>{const d=[...document.querySelectorAll('dialog[open]')].pop();d?.close();return !!d})()", closed -> {
+        page.evaluateJavascript("(()=>{const d=[...document.querySelectorAll('dialog[open]')].pop();d?.close();if(!d&&document.body.classList.contains('bare')){document.getElementById('bare').click();return true}return !!d})()", closed -> {
             if ("true".equals(closed)) return;
             if (page.canGoBack()) page.goBack(); else moveTaskToBack(true);
         });
@@ -112,6 +137,8 @@ public class Main extends Activity {
                 + "gap:20px;background:#07130f;color:#ecfaf3;font:17px/1.5 sans-serif;text-align:center'><div>High Route could not load.<br>Check your connection.</div>"
                 + "<a style='color:#04130c;background:#3fdc97;padding:12px;border-radius:12px;text-decoration:none;font-weight:bold' href='" + HOME + "'>Try again</a>", "text/html", "utf-8", null);
         }
+
+        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { if (full) { full = false; setBars(); } }
 
         @Override public void onPageFinished(WebView view, String url) {
             if (url == null || !url.startsWith(HOME)) return;
@@ -158,6 +185,8 @@ public class Main extends Activity {
             try { keep.map(sets); return true; } catch (JSONException | IOException e) { return false; }
         }
         @JavascriptInterface public void dropMap(String start) { keep.unmap(start); }
+        /** Full screen, with the button of the page */
+        @JavascriptInterface public void full(boolean on) { runOnUiThread(() -> { full = on; setBars(); }); }
         /** Downloads now, whatever the connection */
         @JavascriptInterface public void keepNow() { keep.start(true); }
     }

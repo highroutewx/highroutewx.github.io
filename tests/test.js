@@ -50,7 +50,7 @@ const [box] = W.hailBoxes([[30, 0, 0, 90, 60]], { box: [0, 0, 20037508.34, 20037
 // Units and wind directions
 same([W.units(true).temp(14), W.units(false).temp(-3.6), W.units(true).wind(10), W.units(false).wind(10)], ["-10°", "-4°", 19, 12]); same([0, 359, 45, 200].map(W.compass), ["N", "N", "NE", "SSW"]);
 // ---- Forecast
-(0, eval)(fs.readFileSync(path.join(__dirname, "../forecast.js"), "utf8")); const F = forecast, H = F.HOUR, near = (a, b, d) => assert(Math.abs(a - b) <= d, `${a} is not near ${b}`);
+(0, eval)(fs.readFileSync(path.join(__dirname, "../air.js"), "utf8")); (0, eval)(fs.readFileSync(path.join(__dirname, "../forecast.js"), "utf8")); const F = forecast, H = F.HOUR, near = (a, b, d) => assert(Math.abs(a - b) <= d, `${a} is not near ${b}`);
 // Places on the blend's two maps, checked against GDAL
 const CONUS = { cols: 2345, rows: 1597, step: [2539.703, 2539.703], tie: [0, 0, 0, -3272421.46, 3790842.11] }, ALASKA = { cols: 1649, rows: 1105, step: [2976.56, 2976.56], tie: [0, 0, 0, -2620872.33, -1522470.84] };
 const place = (area, grid, lat, lon) => { const p = F.places(area, grid, { cols: 1, rows: 1, lons: [lon], lats: [lat] }); return [Math.round(p.y[0]), Math.round(p.x[0])] };
@@ -159,6 +159,19 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   same(run({ water: 9 }).filter(r => r[0] === "flood"), [["flood", 1, 40, 49]]); same(run({ water: 9, snow: 6.3, kind: 2 }).filter(r => r[0] === "flood"), []); same(run({ gust: 40, water: 2, snow: 1.4, kind: 2 }).filter(r => r[0] === "blizzard"), [["blizzard", 2, 0, 19], ["blizzard", 2, 90, 100]]);
 }
 
+// ---- Air quality: the EPA's steps, the NowCast, the forecast's hours, areas and colors
+{
+  const A = air, r = v => Math.round(v); same([0, 9, 35.4, 45.4, 55.4, 125.4, 900].map(v => r(A.index(A.PM, v))), [0, 50, 100, 125, 150, 200, 500]); same([r(A.both(5, 70)), r(A.both(NaN, 54)), A.index(A.PM, NaN)], [100, 50, NaN]);
+  same([50, 51, 100, 101, 151, 201, 301, 500].map(A.levelOf), [0, 1, 1, 2, 3, 4, 5, 5]); same([A.nowCast(Array(12).fill(20)), A.nowCast([null, null, 5, 5]), r(A.nowCast([100, ...Array(11).fill(10)]))], [20, null, 55]);
+  const time = Array.from({ length: 30 }, (_, i) => 1e6 + i * 3600), by = A.read({ hourly: { time, pm2_5: time.map((_, i) => i < 24 ? 45.4 : null), us_aqi_ozone: time.map((_, i) => i === 5 ? 140 : 30), us_aqi_pm10: time.map(() => null) } }); same([by.size, by.get(time[5] * 1000), by.get(time[20] * 1000), by.has(time[25] * 1000)], [23, 140, 125, false]);
+  same(A.join([{ t: time[5] * 1000 }, { t: 5 }], by).map(h => h.aqi), [140, null]); same(A.join([{ t: 5 }], undefined)[0].aqi, null);
+  const got = A.areas({ features: [3, 1, 9].map(gridcode => ({ geometry: { type: "Polygon", coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] }, properties: { gridcode, Timestamp: 7 } })) }); same([got.time, got.list.map(s => s.level)], [7, [0, 2]]); assert.throws(() => A.areas({ error: 1 }));
+  same([A.haze(1), A.haze(NaN), A.haze(4).slice(0, 3), A.quality(NaN), A.quality(120).slice(0, 3)], [null, null, [217, 199, 168], null, [255, 126, 0]]);
+  const px = new Uint8ClampedArray(12); F.paint("air", [Float32Array.of(20, 160, NaN)], px); same([...px], [0, 228, 0, 51, 255, 0, 0, 255, 0, 0, 0, 0]);
+  const list = Array.from({ length: 11 }, (_, i) => ({ d: i * 500, lat: 40, lon: -105, h: 2000 })), T = 1.8e12, arrive = list.map((_, i) => T + i * 36e4), all = aqi => [{ d: 0, hours: Array.from({ length: 5 }, (_, i) => ({ t: T - H + i * H, temp: 60, wind: 1, gust: 1, from: 0, code: 0, water: 0, snow: 0, kind: 0, storm: 0, aqi })) }], run = aqi => hazard.periods(list, { arrive, leave: arrive.slice(), start: T, end: arrive.at(-1) }, all(aqi), list.map(() => ({ steep: [], ridge: false, canyon: false, open: 0, water: false, zone: -1 })), [], () => false, trip.weather).map(p => [p.kind, p.level, p.aqi]);
+  same([run(100), run(101), run(160), run(null), run(undefined)], [[], [["air", 1, 101]], [["air", 2, 160]], [], []]);
+}
+
 // ---- Snapping by the tap: a leg follows the trail only when both ends are near it
 (async () => {
   const S = trails.SIDE, X = 3400, Y = 6200, ox = X * S, oy = Y * S, unitM = trails.length([[ox, oy + 2000], [ox + 1, oy + 2000]]), load = async (x, y) => x === X && y === Y ? [{ kind: "path", slow: 1, level: 0, points: [ox + 100, oy + 2000, ox + 2000, oy + 2000, ox + 2000, oy + 500, ox + 4000, oy + 500] }] : [], p = (x, y) => trails.place([ox + x, oy + y]), off = m => m / unitM;
@@ -171,7 +184,7 @@ for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5)
   const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8"); (0, eval)(read("offline.js")); const page = read("index.html");
   for (const [, f] of page.matchAll(/<(?:script src|link rel="(?:icon|stylesheet)" href)="([^"]+)"/g)) assert(offline.SHELL.includes(f), f); for (const f of offline.SHELL) assert(fs.existsSync(path.join(__dirname, "..", f)), f);
   const FROM = [...read("android/src/Keep.java").match(/String\[\] FROM = \{([^}]*)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]), known = u => assert(FROM.some(f => u.startsWith(f)), u), way = (n, step) => Array.from({ length: n + 1 }, (_, i) => ({ lat: 39.8 + i * step, lon: -105.8 + i * step, d: i * step * 141000, h: 3000 }));
-  const kept = offline.plan({ abc: { live: [forecast.along(trip.places(way(30, .001))), hazard.ZONES, hazard.product({ center: "CAIC", id: 1 }), hazard.centerOf("CAIC"), ...Object.values(W.atPoint(39.8, -105.8))], still: [offline.TERRAIN + "13/1/1.png"] } }, true); same(kept.sets.map(s => [s.name, s.wifi]), [["page", false], ["trip-abc", true]]); kept.sets.flatMap(s => [...s.files, ...(s.still ?? [])]).forEach(known);
+  const kept = offline.plan({ abc: { live: [forecast.along(trip.places(way(30, .001))), air.along(trip.places(way(30, .001), 6)), hazard.ZONES, hazard.product({ center: "CAIC", id: 1 }), hazard.centerOf("CAIC"), ...Object.values(W.atPoint(39.8, -105.8))], still: [offline.TERRAIN + "13/1/1.png"] } }, true); same(kept.sets.map(s => [s.name, s.wifi]), [["page", false], ["trip-abc", true]]); kept.sets.flatMap(s => [...s.files, ...(s.still ?? [])]).forEach(known);
   for (const [n, step] of [[30, .001], [2000, .001], [3000, .004]]) { const sets = offline.strip("abc", "v1", offline.thin(way(n, step))); same(sets.map(s => s.name), ["map-roads-r-abc", "map-terrain-r-abc"]); assert(sets[0].files.length <= 3000 && sets[1].files.length <= 1000 && sets.every(s => new Set(s.files).size === s.files.length)); sets.flatMap(s => s.files).forEach(known); assert(n > 30 || sets[0].files.some(f => /\/14\//.test(f))) }
   same(offline.thin(way(30, .001)).length, 5); offline.far("v1", []).flatMap(s => s.files).forEach(known); offline.region("RI", "v1", [[-718000, 412000, 5000, 0, 0, 5000, -5000, 0]]).forEach(s => { assert(s.files.length); s.files.forEach(known) }); same([offline.off(), offline.app], [false, null]);
   console.log("ok");

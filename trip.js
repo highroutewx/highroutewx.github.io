@@ -110,7 +110,7 @@ globalThis.trip = (() => {
     const hour = (p, when) => p.hours[Math.round((when - p.hours[0].t) / HOUR)], h0 = Math.floor(t / HOUR) * HOUR, g = (t - h0) / HOUR, sum = Math.ceil(t / HOUR) * HOUR;   // amounts are those of the hour before the time they carry
     if (t < all[0].hours[0].t - HOUR || !hour(near, sum)) return null;
     const over = k => { const at = p => { const u = hour(p, h0)?.[k] ?? null, v = hour(p, h0 + HOUR)?.[k] ?? null; return u === null ? v : v === null ? u : u + g * (v - u) }, u = at(all[a]), v = at(all[b]); return u === null ? v : v === null ? u : u + f * (v - u) }, fell = k => { const u = hour(all[a], sum)?.[k] ?? null, v = hour(all[b], sum)?.[k] ?? null; return u === null ? v : v === null ? u : u + f * (v - u) }, n = hour(near, sum), now = hour(near, Math.round(t / HOUR) * HOUR) ?? n;
-    return { t, temp: over("temp"), wind: over("wind"), gust: over("gust"), from: now.from, code: now.code, water: fell("water") ?? 0, snow: fell("snow") ?? 0, kind: n.kind, storm: fell("storm"), sky: over("sky"), humid: over("humid") };
+    return { t, temp: over("temp"), wind: over("wind"), gust: over("gust"), from: now.from, code: now.code, water: fell("water") ?? 0, snow: fell("snow") ?? 0, kind: n.kind, storm: fell("storm"), sky: over("sky"), humid: over("humid"), aqi: over("aqi") };
   }
   // Hour by hour through the trip; the first and last hour count for the part that the trip has of them
   function hours(list, plan, all) {

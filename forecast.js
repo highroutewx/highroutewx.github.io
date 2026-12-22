@@ -108,7 +108,7 @@ globalThis.forecast = (() => {
   const PARTS = { rain: h => ["qpf0" + h, "snowamt0" + h, "ficeac0" + h, "temp"], wind: () => ["windspd", "winddir"], temp: () => ["temp"], storm: h => ["tstm0" + h], sky: () => ["sky"] };
 
   // ---- Environment Canada, as plain numbers for the box in view: the 10 km model to 84 hours, then the 15 km one
-  const CANADA = { rain: h => [["RDPS_10km_PrecipType-Significant" + h + "h"], ["GDPS_15km_PrecipType-Significant" + h + "h"]], wind: () => [["RDPS_10km_WindSpeed_10m", "RDPS_10km_WindDir_10m"], ["GDPS_15km_WindSpeed_10m", "GDPS_15km_WindDir_10m"]], temp: () => [["RDPS_10km_AirTemp_2m"], ["GDPS_15km_AirTemp_2m"]], storm: () => [["RDPS-WEonG_10km_Thunderstorm-Prob"], ["GDPS-WEonG_15km_Thunderstorm-Prob"]], sky: () => [["RDPS_10km_TotalCloudCover"], ["GDPS_15km_TotalCloudCover"]] };
+  const CANADA = { rain: h => [["RDPS_10km_PrecipType-Significant" + h + "h"], ["GDPS_15km_PrecipType-Significant" + h + "h"]], wind: () => [["RDPS_10km_WindSpeed_10m", "RDPS_10km_WindDir_10m"], ["GDPS_15km_WindSpeed_10m", "GDPS_15km_WindDir_10m"]], temp: () => [["RDPS_10km_AirTemp_2m"], ["GDPS_15km_AirTemp_2m"]], storm: () => [["RDPS-WEonG_10km_Thunderstorm-Prob"], ["GDPS-WEonG_15km_Thunderstorm-Prob"]], sky: () => [["RDPS_10km_TotalCloudCover"], ["GDPS_15km_TotalCloudCover"]], air: () => [["RAQDPS.SFC_PM2.5", "RAQDPS.SFC_O3"]], smoke: () => [["RAQDPS.EAtm_PM2.5-WildfireSmokePlume"]] };   // the last two: the air quality model, 3 days
   const coverage = (layer, { box }, cells, t) => {
     const cols = Math.min(cells.cols, Math.max(4, Math.ceil((box[2] - box[0]) / 12000))), rows = Math.min(cells.rows, Math.max(4, Math.ceil((box[3] - box[1]) / 12000)));
     return `${GEOMET}?service=WCS&version=2.0.1&request=GetCoverage&format=image/tiff&subsettingcrs=EPSG:3857&outputcrs=EPSG:3857&subset=x(${Math.round(box[0])},${Math.round(box[2])})&subset=y(${Math.round(box[1])},${Math.round(box[3])})&scalesize=x(${cols}),y(${rows})&coverageid=${layer}&time=${iso(t)}:00Z`;
@@ -132,6 +132,7 @@ globalThis.forecast = (() => {
   const readCanada = {
     rain: ([a], cells, h) => { const mm = { ...a, v: a.v.map(v => v >= 1000 && v < 6000 ? v % 1000 / h : 0) }, code = spread(a, cells, true).map(v => CODES[Math.floor(v / 1000)] ?? NaN); return [spread(mm, cells), code] },
     wind: ([s, d], cells) => [spread(s, cells).map(v => v * 1.94384), spread(d, cells, true)], temp: ([a], cells) => [spread(a, cells).map(v => v * 1.8 + 32)], storm: ([a], cells) => [spread(a, cells)], sky: ([a], cells) => [spread(a, cells)],
+    air: ([pm, ozone], cells) => { const a = spread(pm, cells), b = spread(ozone, cells); return [a.map((v, i) => air.both(v * 1e9, b[i] * 1e9))] }, smoke: ([a], cells) => [spread(a, cells).map(v => v * 1e6)],
   };
   function join(kind, blends, other, count) {   // the blend where it is, the Canadian model beyond, and a gradual change along the blend's edge
     const out = Array.from({ length: kind === "rain" || kind === "wind" ? 2 : 1 }, () => new Float32Array(count).fill(NaN));
@@ -159,7 +160,7 @@ globalThis.forecast = (() => {
     const [a, b] = values;
     for (let i = 0; i < a.length; i++) {
       const v = a[i]; let c = null, solid = 1; if (v !== v) continue;
-      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "sky") c = cloudy(v); else if (kind === "wind") { const mph = v * 1.15078; c = windy(mph); solid = Math.min(1, .25 + mph / 14) } else c = stormy(v);
+      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "sky") c = cloudy(v); else if (kind === "air" || kind === "smoke") { c = kind === "air" ? air.quality(v) : air.haze(v); solid = c?.[3] ?? 1 } else if (kind === "wind") { const mph = v * 1.15078; c = windy(mph); solid = Math.min(1, .25 + mph / 14) } else c = stormy(v);
       if (c) { data[i * 4] = c[0]; data[i * 4 + 1] = c[1]; data[i * 4 + 2] = c[2]; data[i * 4 + 3] = 255 * solid }
     }
   }

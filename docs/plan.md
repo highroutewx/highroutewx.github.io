@@ -190,6 +190,10 @@ Importing a route works offline: the file (for example a GeoJSON exported from C
 
 Live items show their last values offline, with their time ("Warnings as of 6:40 AM"): warnings, stations, lightning strikes. The radar loop is not available offline.
 
+## Air quality, smoke and full screen
+
+Built in December 2026 (air.js): **Air** in Conditions and Forecast, with AQI or Smoke. Measured now: the EPA's AirNow areas. Forecast map: fine particles and ozone of Environment Canada's RAQDPS, 3 days, turned into the US index here; smoke is the same model's wildfire plume over the whole height of the air. Spots and routes: Open-Meteo's air quality (CAMS), 5 days, with the EPA's NowCast for fine particles. Routes are flagged from an index of 101. On phones a button hides everything but the map; the app hides the phone's bars too (`HighRouteApp.full`). An app without `full` does not know the air quality address either, so the page leaves it out of the saved route there. On touch screens the spot forecast opens with a long press only. The names of the colors are folded under Legend.
+
 ## Home screen widget (Android app)
 
 Built after stage 2, once the spot forecast exists.

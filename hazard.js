@@ -69,6 +69,7 @@ globalThis.hazard = (() => {
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
     heat: ["Excessive heat", "#ff9d3b", "M5 8a3 3 0 1 0 6 0 3 3 0 1 0-6 0M8 1v1.6M8 13.4V15M1 8h1.6M13.4 8H15M3.05 3.05l1.1 1.1M11.85 11.85l1.1 1.1M3.05 12.95l1.1-1.1M11.85 4.15l1.1-1.1", "line"],
     cold: ["Excessive cold", "#a996ff", "M6.4 9.4V3.2a1.6 1.6 0 0 1 3.2 0v6.2a3 3 0 1 1-3.2 0zM8 8.5v3.4", "line"],
+    air: ["Unhealthy air", "#d99a62", "M4.6 8.6a2.7 2.7 0 0 1 .2-5.3 3.5 3.5 0 0 1 6.6.8 2.3 2.3 0 0 1 0 4.5zM2.5 11.6h8.5M5.5 14.4H14", "line"],
     unknown: ["Avalanche terrain, no forecast", "#a9b8b1", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],   // the avalanche sign in gray
   };
   // What the air feels like in °F, by the National Weather Service's wind chill and heat index (in the shade). wind in knots, humid in %
@@ -95,6 +96,7 @@ globalThis.hazard = (() => {
       if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
       const w = weather(all, list[i].d, t); if (!w) continue; const like = w.temp === null ? 60 : feels(w.temp, w.wind, w.humid), hot = like >= HEAT[1] ? 2 : like >= HEAT[0] ? 1 : 0, icy = like <= COLD[1] ? 2 : like <= COLD[0] ? 1 : 0;
       if (hot || icy) { put(hot ? "heat" : "cold", hot || icy, i, t, []); const p = open.get(hot ? "heat" : "cold"); p.peak = hot ? Math.max(p.peak ?? like, like) : Math.min(p.peak ?? like, like) }
+      if (Math.round(w.aqi) >= air.BAD[0]) { put("air", w.aqi >= air.BAD[1] - .5 ? 2 : 1, i, t, []); const p = open.get("air"); p.aqi = Math.max(p.aqi ?? 0, Math.round(w.aqi)) }
       const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
       if (bare && (w.storm >= 15 || w.code >= 95)) put("storm", w.storm >= 40 ? 2 : 1, i, t, [where]);
       if (bare && w.gust >= 25 && w.snow >= .5) put("blizzard", w.gust >= 35 && w.snow >= 1 ? 2 : 1, i, t, [where]);

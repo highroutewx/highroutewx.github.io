@@ -48,7 +48,7 @@ import org.json.JSONObject;
 final class Keep {
     static final String[] FROM = {"https://highroutewx.github.io/", "https://tiles.openfreemap.org/", "https://s3.amazonaws.com/elevation-tiles-prod/terrarium/", "https://cdn.jsdelivr.net/npm/",
         "https://api.open-meteo.com/v1/forecast?", "https://api.avalanche.org/v2/public/", "https://api.weather.gov/alerts/active?", "https://api.weather.gc.ca/collections/weather-alerts/items?",
-        "https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage?"};
+        "https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage?", "https://air-quality-api.open-meteo.com/v1/air-quality?"};
     static final int ROADS = 1, SERVICES = 4;   // the first one is our own; from the services on, the question is part of the address
     static final int AT_ONCE = 4, ANY = 1, WIFI = 2;
     static final long HOUR = 3600_000L;
