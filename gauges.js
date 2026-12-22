@@ -77,8 +77,10 @@
     if (zero === undefined || s.level === null || s.level < zero - 5 || s.level > zero + 150) return s;
     return { ...s, zero, level: s.level - zero, stages: s.stages && s.stages.map(v => v > zero ? v - zero : null) };
   }
+  // Lakes behind dams, and some rivers, give the height of the water above the sea and have no zero of their own. high: the lowest flood stage there, to count from
+  const above = s => s.zero === undefined && s.level > 100, high = s => above(s) ? s.stages?.find(v => v !== null) ?? null : null, shown = s => s.level === null || above(s) && s.flow !== null ? "flow" : "level";
   const lower = (r, zero) => { const l = line => line.map(([t, v]) => [t, v - zero]); return { ...r, was: l(r.was), next: l(r.next), stages: r.stages.map(q => ({ ...q, at: q.at - zero })).filter(q => q.at > 0) } };
   // Where a graph of the water begins: at 0, so that the flood stages show how high it is. Some gauges give their height above the sea or another far point: from 0, nothing would be seen to change
   const bottom = (what, low, high) => what === "level" && (low > 100 && high - low < high * .25) ? null : Math.min(0, low);
-  root.gauges = { fromZero, lower, readSizes, fromZoom, asked, bottom, SNOW, readSnow, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
+  root.gauges = { fromZero, above, high, shown, lower, readSizes, fromZoom, asked, bottom, SNOW, readSnow, depthColor, siteUrl, readSite, weekUrl, readWeek, FLOOD, squares, squareUrl, readStreams, flowUrls, flowPage, readFlow, change };
 })(globalThis);
