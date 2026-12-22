@@ -238,7 +238,7 @@ Like Snow Stake's sync code (see sync.js and worker/sync.js in snowstake/snowsta
 
 Built in December 2026. **Small maps** (maps/make.js, .github/workflows/site.yml): for each run of NOAA's blend, 4 times a day, the forecast in cells 3 times as wide for the map zoomed out, and Environment Canada's models for all of North America in 18 km cells of the page's projection for every zoom, as its server takes seconds for each picture. One byte a number, 4 steps to a file, published with the site and not kept in the history. Without them the page reads NOAA's and Canada's own files. While a loop plays, the next 8 steps are made ready, 3 at a time; tiles are unpacked beside the page (unpack.js).
 
-**Motorized trails** (trails.js, base.js): trails that mostly run along one that the Forest Service's motor vehicle use maps or the USGS's national trails mark as open to motor vehicles, and all dirt roads, are drawn as long dashes with dots between, in the same ink as the other trails. US only; the data does not cover all land, so the others are just "other trails".
+**Motorized trails** (trails.js, base.js): trails that mostly run along one that the Forest Service's motor vehicle use maps or the USGS's national trails mark as open to motor vehicles, and all dirt roads, are drawn as long dashes with dots between, in the same ink as the other trails. Those that OpenStreetMap marks as private or closed to the public are gray. US only; the data does not cover all land, so the others are just "other trails".
 
 ## Stream gauges by river size, closer zoom, Return
 
