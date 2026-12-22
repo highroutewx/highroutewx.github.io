@@ -115,9 +115,9 @@ Everything runs in the page: no server, no account, no key.
 | Heights | Terrain Tiles, zoom 13 (12 for routes over 60 km), smoothed over about 200 m | |
 | Pace | Munter's rule by type of travel, with slow, normal and fast | An edited arrival fixes that leg's time; later stops move along |
 | Forecast on the way | Open-Meteo, up to 24 places in one request, each at the route's height; loaded only while the times and forecast are open | 15 days, lightning about 8 |
-| Saved routes | The browser's storage | Until the sync code exists |
+| Saved routes | The browser's storage | The same on several devices with a sync code (sync.js, syncing.js, worker/sync.js) |
 
-Not built: sync code, trip packages.
+Not built: trip packages.
 
 ### Stage 4 as built (December 22, 2026)
 
@@ -220,6 +220,7 @@ Like Snow Stake's sync code (see sync.js and worker/sync.js in snowstake/snowsta
 - Encrypted on the device with the code before sending: the server never sees the code or the routes.
 - Its own sync Worker and D1 database on High Route's Cloudflare account, accepting only High Route's address.
 - Routes are larger than Snow Stake's lists: store each route separately under the code, with a size limit per route (about 1 MB) and per code, rather than Snow Stake's 32 KB for a whole list.
+- Built: needs the Worker "highroute-sync" with a D1 database bound as DB on that account, and its address in syncing.js. tests/sync.mjs tests it; tests/devices.mjs serves the page with a test service.
 - Merging works per route: each route keeps when it was last edited. Routes added or deleted on one device are added or deleted on the others. If the same route was edited on two devices before they synced, the newer edit wins and the other is kept as a copy named "(other device)", so nothing is lost.
 - The same controls as Snow Stake: create a code, join with merge or replace, a link to join (the code leaves the address at once), start a new code, delete with confirmation.
 - Possible extra: a share link for one route, read-only, for a partner on the trip.

@@ -11,9 +11,18 @@ const blank = () => ({ id: newId(), name: "", type: route?.type ?? "hike", pace:
 let route = null, book = (() => { try { const a = JSON.parse(localStorage.getItem(LEFT)); return Array.isArray(a?.routes) ? a : null } catch { return null } })() ?? { open: null, routes: [] };
 route = book.routes.find(r => r.id === book.open) ?? blank();
 const digits = (k, v) => typeof v === "number" && !Number.isInteger(v) ? +v.toFixed(5) : v;
+let wrote = (() => { try { return localStorage.getItem(LEFT) } catch { return null } })();
+// Another tab may have changed the routes since: they are taken over here, or this tab would undo that. keep: the open route stays as it is here
+function fresh(keep) {
+  let text = null, got; try { text = localStorage.getItem(LEFT) } catch { } if (text === null || text === wrote) return; wrote = text; try { got = JSON.parse(text) } catch { } if (!Array.isArray(got?.routes)) return;
+  const had = book.routes.some(r => r.id === route.id), now = got.routes.find(r => r.id === route.id); book.routes = got.routes; if (!keep && (now ? plain(now) !== plain(route) : had)) adopt(now ?? blank()); else { if (now && !keep) route = now; paintOthers() }
+}
+const plain = r => JSON.stringify({ ...r, edited: undefined }, digits);
+function save() { try { const text = JSON.stringify(book, digits); localStorage.setItem(LEFT, text); wrote = text; trouble("store") } catch { trouble("store", "This route could not be saved: the browser's storage is full.") } }
 function store() {
+  const old = book.routes.find(r => r.id === route.id), changed = old !== route && (old || route.points.length > 1); fresh(true); if (changed && route.points.length > 1) route = { ...route, edited: Date.now() };
   const i = book.routes.findIndex(r => r.id === route.id); if (route.points.length > 1) i < 0 ? book.routes.unshift(route) : book.routes[i] = route; else if (i >= 0 && !route.points.length) book.routes.splice(i, 1); book.open = route.id;
-  try { localStorage.setItem(LEFT, JSON.stringify(book, digits)); trouble("store") } catch { trouble("store", "This route could not be saved: the browser's storage is full.") }
+  save(); if (changed) document.dispatchEvent(new Event("routes"))
 }
 let past = [], drawing = false, more = false; if (set.snap === undefined) set.snap = true;
 function change(points, undoable = true) { if (undoable) { past.push(route.points); if (past.length > 60) past.shift() } route = { ...route, points }; store(); paint(); work() }
@@ -342,6 +351,15 @@ function take(file, marks, name, recorded = false) {
   const end = line.at(-1); points.push({ id: newId(), lat: end[0], lon: end[1], line: [from, ...line.slice(i + 1)], how: "file", name: nearLine(line, marks).findLast(m => whole - m.d < 30)?.name.slice(0, 60) ?? "", ...clockTo(last, whole) });
   switchTo({ ...blank(), name: name.slice(0, 80), points, ...(recorded ? { recorded, start: P.again(times[0][1]) } : {}) });
 }
+// Shows another version of the open route, or another route, without moving the map
+function adopt(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = null; trouble("snap"); if (route.points.length < 2 && pane.open) pane.close(); paint(); if (planning()) work(); paintOthers() }
+addEventListener("storage", e => { if (e.key === LEFT) { fresh(); if (listing()) catalog() } });
+// For sync (syncing.js)
+shared.routes = { plain, count: () => book.routes.length, read: () => { fresh(); return book.routes }, apply({ put, drop }) {
+  const by = new Map(put.map(r => [r.id, r])), gone = new Set(drop), open = route.id, had = new Set(book.routes.map(r => r.id)); book.routes = [...put.filter(r => !had.has(r.id)), ...book.routes.filter(r => !gone.has(r.id)).map(r => by.get(r.id) ?? r)];
+  if (by.has(open)) adopt(by.get(open)); else if (gone.has(open)) adopt(blank()); else paintOthers(); book.open = route.id; save(); if (listing()) catalog();
+} };
+const listing = () => $("book").open && $("booktitle")?.textContent === "Routes";
 function switchTo(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
 const room = () => innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: pane.open ? [26, pane.offsetHeight + 40] : [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [(pane.open ? pane : $("low")).offsetWidth + 40, 90], paddingBottomRight: [80, 40] };
 function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...room(), maxZoom: 15 }) }
@@ -351,8 +369,9 @@ function choose(got, title) {
   $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Import a route" }), ...(got.lines.length > 1 ? [el("label", {}, `This file has ${got.lines.length} lines. Route: `, which)] : []), clocks, marks, el("button", { textContent: "Import", onclick: () => take(got.lines[which.value], check.checked ? got.marks : [], got.lines[which.value].name || title, !clocks.hidden && timed.checked) }), " ", el("button", { textContent: "Cancel", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
 }
 function catalog() {
-  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } book.routes = book.routes.filter(q => q !== r); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else { store(); paintOthers() } catalog() } }); return el("div", { className: distant(r) ? "kept later" : "kept" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${distant(r) ? `, forecast from ${begins(r)}` : ""}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
-    el("p", { className: "soft", textContent: "Routes are kept in this browser only." }), el("button", { textContent: "New route", onclick() { switchTo(blank()); drawing = true; paint(); show() } }), " ", el("button", { textContent: "Close", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
+  fresh();
+  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } fresh(); book.routes = book.routes.filter(q => q.id !== r.id); document.dispatchEvent(new Event("routes")); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else { store(); paintOthers() } catalog() } }); return el("div", { className: distant(r) ? "kept later" : "kept" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${distant(r) ? `, forecast from ${begins(r)}` : ""}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
+    shared.syncRow(), el("button", { textContent: "New route", onclick() { switchTo(blank()); drawing = true; paint(); show() } }), " ", el("button", { textContent: "Close", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
 }
 $("rdraw").onclick = () => { drawing = !drawing; if (drawing && pane.open) pane.close(); map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rundo").onclick = () => { if (!past.length) return; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
 $("rimport").onclick = () => $("rfile").click(); $("rfile").onchange = () => { const f = $("rfile").files[0]; $("rfile").value = ""; if (f) open(f) }; $("rlist").onclick = catalog;
