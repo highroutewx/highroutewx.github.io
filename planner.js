@@ -173,14 +173,31 @@ const far = m => set.metric ? `${(m / 1000).toFixed(m < 99500 ? 1 : 0)} km` : `$
 const local = t => { const d = new Date(t), two = v => String(v).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}` }, clockOf = t => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 const picker = (name, options, value, then) => { const s = el("select", { onchange: () => then(s.value) }, ...Object.entries(options).map(([k, [text]]) => el("option", { value: k, textContent: text }))); s.value = value; return el("label", {}, name, s) };
 const timer = (name, t, then) => { const i = el("input", { type: "datetime-local", value: local(t), onchange() { const v = Date.parse(i.value); if (!Number.isFinite(v)) { i.value = local(t); return } then(v) } }); return el("label", {}, name, i) };
+// Hours and minutes of a stop: taken when both fields are left, or with Enter
+function staying(minutes, then) {
+  const now = Math.round(minutes), num = (value, max, name) => el("input", { type: "number", inputMode: "numeric", min: 0, max, value, ariaLabel: name, onfocus() { this.select() } }), h = num(Math.floor(now / 60), 999, "Hours to stay"), m = num(now % 60, 59, "Minutes to stay");
+  const take = () => { const v = Math.min(60000, Math.max(0, Math.round((+h.value || 0) * 60 + (+m.value || 0)))); if (v !== now) then(v) };
+  const box = el("div", { className: "stay", role: "group", ariaLabel: "Stay", onkeydown: e => { if (e.key === "Enter") e.target.blur() } }, "Stay", el("span", {}, h, "h", m, "min")); box.addEventListener("focusout", e => { if (!redrawing && !box.contains(e.relatedTarget)) take() }); return box;
+}
 const reset = props => { route = { ...route, ...props }; store(); timing(); sky() };
 function sorry(text) { trouble("times", text); show(); setTimeout(() => trouble("times"), 6000) }
+// The route's name: a title that opens the forecast, or a field while it has no name or is being changed
+let field = null, redrawing = false;
+const openUp = () => { more = !more; show(); sky(); study(); fit() };
+function naming(focus) {
+  const box = el("div", { className: "named" }), input = () => {
+    let left = false; const i = el("input", { className: "name", value: route.name, placeholder: "Name this route", ariaLabel: "Name of the route", maxLength: 80, enterKeyHint: "done", onkeydown: e => { if (e.isComposing) return; if (e.key === "Escape") i.value = route.name; if (e.key === "Enter" || e.key === "Escape") i.blur() }, onblur() { if (redrawing || left) return; left = true; const name = i.value.trim(); if (name !== route.name) { route = { ...route, name }; store() } box.replaceWith(naming()) } }); return i };
+  if (!route.name || focus) { box.append(field = input()); return box }
+  box.append(el("button", { className: "go", textContent: route.name, title: more ? "Close the forecast" : "Forecast for this route", ariaExpanded: more, onclick: openUp }), el("button", { className: "pen", textContent: "✎", title: "Rename", ariaLabel: "Rename the route", onclick() { box.replaceWith(naming(true)); field.focus(); field.select() } })); return box;
+}
 function show() {
   const box = $("plan"); box.hidden = !planning(); findRisks(); if (!planning()) return; const n = route.points.length, was = $("planmore")?.scrollTop ?? 0;
   if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
-  const { up, down } = P.climb(list.map(s => s.h)), name = el("input", { className: "name", value: route.name, placeholder: "Name this route", ariaLabel: "Name of the route", maxLength: 80, onchange: () => { route = { ...route, name: name.value.trim() }; store() }, onkeydown: e => { if (e.key === "Enter" && !e.isComposing) name.blur() }, enterKeyHint: "done" });
+  const { up, down } = P.climb(list.map(s => s.h));
   const how = el("div", { className: "how" }, timer("Start", route.start, v => reset({ start: v })), picker("By", P.TYPES, route.type, type => reset({ type })), picker("Pace", P.PACES, route.pace, pace => reset({ pace })));
-  box.replaceChildren(el("div", { className: "top" }, name, el("button", { textContent: more ? "Less" : "Times, forecast", ariaExpanded: more, onclick() { more = !more; show(); sky(); study(); fit() } })), el("div", { className: "sums", textContent: `${far(list.at(-1).d)}, ${list.some(s => s.h !== null) ? `up ${high(up)}, down ${high(down)}, ` : ""}${lasts((plan.end - plan.start) / 60e3)}` }));
+  const typing = field && document.activeElement === field ? field : null, marks = typing && [typing.selectionStart, typing.selectionEnd]; redrawing = true;
+  box.replaceChildren(el("div", { className: "top" }, typing?.parentNode ?? naming(), el("button", { textContent: more ? "Less" : "Times, forecast", ariaExpanded: more, onclick: openUp })), el("div", { className: "sums", textContent: `${far(list.at(-1).d)}, ${list.some(s => s.h !== null) ? `up ${high(up)}, down ${high(down)}, ` : ""}${lasts((plan.end - plan.start) / 60e3)}` }));
+  if (typing) { typing.focus({ preventScroll: true }); typing.setSelectionRange(...marks) } redrawing = false;
   if (!more) box.append(how); else { const m = el("div", { id: "planmore" }, how, ...details()); box.append(m); m.scrollTop = was } low();
 }
 function details() {
@@ -196,7 +213,7 @@ function details() {
     const s = plan.stops[n], last = n === stops.length - 1, w = weatherAt && !late ? P.weather(weatherAt.all, list[s.i].d, s.arrive) : null, before = plan.stops[n - 1];
     if (n) { const part = list.slice(before.i, s.i + 1), c = P.climb(part.map(q => q.h)), took = (s.arrive - before.leave) / 60e3; out.push(el("div", { className: "legat" }, `${far(part.at(-1).d - part[0].d)}, up ${high(c.up)}, down ${high(c.down)}, ${lasts(took)}${p.fixed != null ? ` (usual pace: ${lasts(s.pace)})` : ""} `, ...(p.fixed != null ? [el("button", { textContent: "Use the pace", onclick: () => alter(p.id, { fixed: null }) })] : []))) }
     const name = el("input", { className: "name", value: p.name ?? "", placeholder: label(n, stops.length), ariaLabel: `Name of ${label(n, stops.length)}`, maxLength: 60, onchange: () => alter(p.id, { name: name.value.trim() }) });
-    out.push(el("div", { className: "stopat" }, el("i", { textContent: n + 1 }), el("div", {}, name, el("div", { className: "times" }, ...(n ? [timer("Arrive", s.arrive, v => { if (v <= before.leave) return sorry("Arrival must be after leaving the stop before."); alter(p.id, { fixed: (v - before.leave) / 60e3 }) })] : []), ...(last ? [] : [timer("Leave", s.leave, v => { if (!n) return reset({ start: v }); if (v < s.arrive) return sorry("Leaving must be after arriving."); alter(p.id, { stay: (v - s.arrive) / 60e3 }) })])), ...(w ? [el("div", { textContent: `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}${w.wind === null ? "" : `, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}`}` })] : []))));
+    out.push(el("div", { className: "stopat" }, el("i", { textContent: n + 1 }), el("div", {}, name, el("div", { className: "times" }, ...(n ? [timer("Arrive", s.arrive, v => { if (v <= before.leave) return sorry("Arrival must be after leaving the stop before."); alter(p.id, { fixed: (v - before.leave) / 60e3 }) })] : []), ...(n && !last ? [staying((s.leave - s.arrive) / 60e3, stay => alter(p.id, { stay }))] : []), ...(last ? [] : [timer("Leave", s.leave, v => { if (!n) return reset({ start: v }); const from = Math.floor(s.arrive / 60e3) * 60e3; if (v < from) return sorry("Leaving must be after arriving."); alter(p.id, { stay: (v - from) / 60e3 }) })])), ...(w ? [el("div", { textContent: `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}${w.wind === null ? "" : `, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}`}` })] : []))));
   });
   out.push(el("p", { className: "soft", innerHTML: 'Times are in this device\'s time zone. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); return out;
 }
