@@ -8,6 +8,7 @@ same([range.length, W.iso(range[0]), W.iso(range.at(-1))], [31, "2026-12-22T03:0
 same(W.readTimes('<Dimension name="time" units="x">2026-12-22T05:45:00.000Z,2026-12-22T05:30:00.000Z</Dimension>').map(W.iso), ["2026-12-22T05:30:00Z", "2026-12-22T05:45:00Z"]); same(W.readTimes("<x/>"), []);
 for (const h of [1, 3]) { const f = W.frames(range, h); assert(f.length <= 11 && f.length >= 10); same(f.at(-1), range.at(-1)); same(new Set(f.slice(1).map((t, i) => t - f[i])).size, 1); assert(range.at(-1) - f[0] >= h * 3600e3 * .9) }
 same(W.frames([5], 1), [5]);
+same(W.readSpans("<Domain>2026-12-22T07:00:00Z/2026-12-22T07:20:00Z/PT10M,2026-12-22T07:50:00Z/2026-12-22T07:50:00Z/PT10M</Domain>").map(W.iso), ["07:00", "07:10", "07:20", "07:50"].map(t => `2026-12-22T${t}:00Z`)); same(W.readSpans("<Domain></Domain>"), []); same([W.side([-14e6, 0, -12e6, 1]), W.side([-11e6, 0, -9e6, 1])], ["West", "East"]);
 // Airport reports in words; remarks and times are not weather
 same(W.skies("CYZH 220536Z AUTO 27007KT 9SM -SN CLR M12/M14 A2990 RMK SLP174"), "Light snow, clear");
 same(W.skies("KDEN 220553Z 18008G20KT 10SM FEW020 BKN050 OVC090 14/08 A2974 RMK AO2 TSB05"), "Overcast");

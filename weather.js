@@ -89,6 +89,15 @@
   }
   const times = { radar: kind => get(GEOMET, { service: "WMS", version: "1.3.0", request: "GetCapabilities", layer: RADAR[kind].layer }), lightning: get(LIGHTNING, { service: "WMS", version: "1.3.0", request: "GetCapabilities" }) };
 
+  // Satellite: NOAA's GOES West and East as NASA's GeoColor, every 10 minutes; true color by day, infrared and city lights by night. The nearer one for the middle of the view
+  const GIBS = "https://gibs.earthdata.nasa.gov/", side = box => (box[0] + box[2]) / 2 / 20037508.34 * 180 < -106 ? "West" : "East", geo = s => `GOES-${s}_ABI_GeoColor`;
+  const satellite = (s, view, time) => wms(GIBS + "wms/epsg3857/best/wms.cgi", geo(s), view, { format: "image/jpeg", transparent: "false", time });
+  const satelliteTimes = (s, now) => `${GIBS}wmts/epsg3857/best/1.0.0/${geo(s)}/default/GoogleMapsCompatible_Level7/all/${iso(now - 6 * 3600e3)}--${iso(now)}.xml`;
+  // Its times are spans with gaps: "from/to/PT10M,from/to/PT10M"
+  function readSpans(xml) {
+    const out = new Set(); for (const span of (/<Domain>([^<]*)</.exec(xml)?.[1] ?? "").split(",")) { const [a, b = a, step = ""] = span.trim().split("/"), every = (+/PT(\d+)M/.exec(step)?.[1] || 10) * 60e3, to = Date.parse(b); for (let t = Date.parse(a); t <= to; t += every) out.add(t) } return [...out].sort((a, b) => a - b);
+  }
+
   // The times that a service has, from its description: "from/to/PT6M" or a list. In milliseconds, oldest first
   function readTimes(xml) {
     const text = /<Dimension[^>]*name="time"[^>]*>([^<]+)</.exec(xml)?.[1].trim();
@@ -249,5 +258,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);
