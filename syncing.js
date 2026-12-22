@@ -1,7 +1,7 @@
 // Sync for routes: the window for the code, and when to sync. sync.js does the work, worker/sync.js keeps the encrypted routes
 "use strict";
 (() => {
-const SERVICE = "";   // the address of the sync Worker. Without one, there is no Sync button
+const SERVICE = "https://highroute-sync.snowstakeofficial.workers.dev/";   // the address of the sync Worker. Without one, there is no Sync button
 const { read, apply, plain, count } = shared.routes, box = $("syncer"), button = (textContent, onclick, more) => el("button", { textContent, onclick, ...more });
 let state = "", at = null, note = "", large = [], timer = 0, working = false;
 const text = () => !syncer.code() ? "Routes are kept in this browser only." : state === "busy" ? "Syncing…" : state === "failed" ? "Your last changes are not synced yet." : state === "large" ? `Too large to sync: ${large.join(", ")}.` : at ? `Synced ${at.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}.` : "Sync is on.";

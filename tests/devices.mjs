@@ -7,5 +7,5 @@ http.createServer(async (q, a) => {
   const path = new URL(q.url, "http://x").pathname;
   if (path === "/sync") { const parts = []; for await (const c of q) parts.push(c); const r = await worker.fetch(new Request("http://x/", { method: q.method, headers: Object.fromEntries(Object.entries(q.headers).filter(([k]) => /^(x-|origin)/.test(k))), ...(parts.length && { body: Buffer.concat(parts) }) }), { DB, PAGE: q.headers.origin }); a.writeHead(r.status, Object.fromEntries(r.headers)); a.end(Buffer.from(await r.arrayBuffer())); return }
   const name = path === "/" ? "index.html" : decodeURIComponent(path.slice(1)), type = TYPES[name.split(".").pop()];
-  try { if (!type || /(^|\/)\./.test(name) || name.includes("\\")) throw 0; let body = await readFile(at(name)); if (name === "syncing.js") body = String(body).replace('SERVICE = ""', 'SERVICE = "/sync"'); a.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }); a.end(body) } catch { a.writeHead(404); a.end() }
+  try { if (!type || /(^|\/)\./.test(name) || name.includes("\\")) throw 0; let body = await readFile(at(name)); if (name === "syncing.js") body = String(body).replace(/SERVICE = "[^"]*"/, 'SERVICE = "/sync"'); a.writeHead(200, { "Content-Type": type, "Cache-Control": "no-store" }); a.end(body) } catch { a.writeHead(404); a.end() }
 }).listen(port, "127.0.0.1", () => console.log("ready"));

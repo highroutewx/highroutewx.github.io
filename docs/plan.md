@@ -228,7 +228,7 @@ Like Snow Stake's sync code (see sync.js and worker/sync.js in snowstake/snowsta
 - Encrypted on the device with the code before sending: the server never sees the code or the routes.
 - Its own sync Worker and D1 database on High Route's Cloudflare account, accepting only High Route's address.
 - Routes are larger than Snow Stake's lists: store each route separately under the code, with a size limit per route (about 1 MB) and per code, rather than Snow Stake's 32 KB for a whole list.
-- Built: needs the Worker "highroute-sync" with a D1 database bound as DB on that account, and its address in syncing.js. tests/sync.mjs tests it; tests/devices.mjs serves the page with a test service.
+- Built, with the Worker "highroute-sync" and its D1 database (bound as DB) made in December 2026; its address is in syncing.js. After a change to worker/sync.js, put the code into the Worker by hand. tests/sync.mjs tests it; tests/devices.mjs serves the page with a test service.
 - Merging works per route: each route keeps when it was last edited. Routes added or deleted on one device are added or deleted on the others. If the same route was edited on two devices before they synced, the newer edit wins and the other is kept as a copy named "(other device)", so nothing is lost.
 - The same controls as Snow Stake: create a code, join with merge or replace, a link to join (the code leaves the address at once), start a new code, delete with confirmation.
 - Possible extra: a share link for one route, read-only, for a partner on the trip.
