@@ -76,4 +76,30 @@ same([spot.hours.length, spot.hours[0].kind, spot.hours[30].kind, spot.hours[30]
 const cold = F.readSpot({ hourly: { time: time.slice(0, 1), temperature_2m_best_match: [15], precipitation_best_match: [.3], snowfall_best_match: [0], weather_code_best_match: [71] } }, run).hours[0]; same([cold.kind, +cold.snow.toFixed(2)], [2, .21]);   // a trace in the cold is snow
 same(F.official(39.5, -105.123456), { page: "https://forecast.weather.gov/MapClick.php?lat=39.5&lon=-105.1235", ask: "https://api.weather.gov/points/39.5,-105.1235" });
 same(F.readSpot({ hourly: { time: time.slice(0, 1), temperature_2m: [40], precipitation: [2], snowfall: [0], weather_code: [61], wind_speed_10m: [4] } }, run).hours.map(h => [h.temp, h.kind, h.wind, h.storm]), [[40, 0, 4, null]]);   // Alaska: one model, plain names
+
+// ---- Snapping: a made-up tile's lines, joined where they nearly meet; the shorter way counts, bridges do not connect
+for (const f of ["trails.js", "trip.js"]) (0, eval)(fs.readFileSync(path.join(__dirname, "..", f), "utf8"));
+{
+  const R = trails, near = (a, b, e, m) => assert(Math.abs(a - b) <= e, `${m ?? ""} ${a} is not ${b}`), base = R.unit(40, -105).map(Math.round), l = (points, more = {}) => ({ kind: "path", slow: 1, level: 0, points: points.map((v, i) => v + base[i % 2]), ...more });
+  same(R.place(R.unit(51.4, -116.2)).map(v => +v.toFixed(6)), [51.4, -116.2]);
+  same(R.cut([-10, 5, 10, 5, 10, 5000], 0, 0), [[0, 5, 10, 5, 10, 4096]]);
+  const net = R.network([l([0, 0, 1000, 0]), l([500, 4, 500, 800]), l([900, 800, 0, 800]), l([800, -300, 800, 900], { level: 1 })]), at = (x, y) => net.nearest([base[0] + x, base[1] + y], 60), w = R.way(net, at(0, 0), at(900, 800)), m = R.length([[base[0], base[1]], [base[0] + 1, base[1]]]);
+  near(w.cost / m, 1704, 8, "over the side trail"); same(R.way(net, at(100, 0), at(800, -300)), null); near(R.way(net, at(100, 0), at(300, 0)).cost / m, 200, 1); same(at(3000, 3000), null);
+}
+// ---- A trip: files, climbing, pace, times, and where the traveler is
+{
+  const P = trip, near = (a, b, e) => assert(Math.abs(a - b) <= e, `${a} is not ${b}`);
+  const file = P.readJSON({ type: "FeatureCollection", features: [{ type: "Feature", properties: { title: "Camp" }, geometry: { type: "Point", coordinates: [-105, 40.01] } }, { type: "Feature", properties: { title: "Short" }, geometry: { type: "LineString", coordinates: [[-105, 40], [-105, 40.001]] } }, { type: "Feature", properties: { title: "Long" }, geometry: { type: "LineString", coordinates: [[-105, 40, 1500, 0], [-105, 40, 1500, 0], [-105, 40.02], [200, 40]] } }, { type: "Feature", properties: {}, geometry: null }] });
+  same(file, { lines: [{ name: "Long", points: [[40, -105], [40.02, -105]] }, { name: "Short", points: [[40, -105], [40.001, -105]] }], marks: [{ name: "Camp", lat: 40.01, lon: -105 }] });
+  same(P.simplify([[40, -105], [40.005, -105.000001], [40.01, -105]]).length, 2); near(P.onLine([[40, -105], [40.02, -105]], [40.01, -105.001]).d, 1112, 2);
+  same(P.climb([100, 103, 99, 150, 148, 120]), { up: 50, down: 30 });
+  const pts = [{ lat: 40, lon: -105 }, { lat: 40.02, lon: -105, line: [[40, -105], [40.02, -105]], stop: true }, { lat: 40.04, lon: -105, line: [[40.02, -105], [40.04, -105]] }], list = P.samples(pts, 50), T0 = 1e12 - 1e12 % P.HOUR; list.forEach(s => { s.h = 2000 }); same(list.filter(s => s.stop !== undefined).map(s => s.stop), [0, 1, 2]);
+  const plan = P.schedule(list, [{}, { stay: 30, fixed: 60 }, {}], "hike", "normal", T0); near(plan.stops[1].arrive - T0, P.HOUR, 1); near(plan.stops[1].leave - T0, 1.5 * P.HOUR, 1); near(plan.stops[2].pace, 29.65, .2); near((plan.end - T0) / 60e3, 90 + 29.65, .2);
+  near(P.where(list, plan, T0 + P.HOUR / 2).d, 1112, 3); same(P.where(list, plan, T0 + 1.2 * P.HOUR).still, true); near(P.where(list, plan, plan.end + 1).d, 4448, 5);
+  near(P.minutes({ d: 0, h: 0 }, { d: 1000, h: 400 }, "hike", "normal"), 75, .01); near(P.minutes({ d: 0, h: 400 }, { d: 1000, h: 0 }, "ski", "normal"), 30, .01);
+  const hoursOf = (temp, water) => Array.from({ length: 6 }, (_, i) => ({ t: T0 + i * P.HOUR, temp: temp + i, wind: 10, gust: 20, from: 270, water, snow: 0, code: 61, kind: 0, storm: i < 4 ? 10 : null })), all = [{ d: 0, hours: hoursOf(50, 1) }, { d: 4448, hours: hoursOf(30, 3) }], now = P.weather(all, 2224, T0 + P.HOUR / 2);
+  near(now.temp, 40.5, .01); near(now.water, 2, .01); same(P.weather(all, 0, T0 + 9 * P.HOUR), null);
+  const h = P.hours(list, plan, all); same(h.length, 2); near(h[1].end - h[1].t, 59.65 * 60e3, 20e3); near(h[0].water + h[1].water, 1.5 + 2, .05);
+  same(P.places(list).length, 3); same(F.along([{ lat: 40, lon: -105, h: 2000.4 }, { lat: 41, lon: -106, h: 3000 }]).includes("elevation=2000%2C3000"), true);
+}
 console.log("ok");

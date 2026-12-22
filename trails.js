@@ -1,0 +1,95 @@
+// Snapping to roads and trails, worked out on the device from OpenFreeMap's vector tiles (OpenStreetMap data). Nothing here touches the page
+globalThis.trails = (() => {
+  const Z = 14, SIDE = 4096, WORLD = SIDE * 2 ** Z, KEY = 2 ** 26, EARTH = 40075016.686;   // places are whole units of a tile's grid: about half a meter
+  const unit = (lat, lon) => { const s = Math.sin(lat * Math.PI / 180); return [(lon + 180) / 360 * WORLD, (.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * WORLD] };
+  const place = ([x, y]) => [Math.atan(Math.sinh(Math.PI * (1 - 2 * y / WORLD))) * 180 / Math.PI, x / WORLD * 360 - 180];
+  const scale = y => EARTH / WORLD / Math.cosh(Math.PI * (1 - 2 * y / WORLD));   // meters in a unit there
+
+  // ---- The roads and trails of one tile: [{ kind, slow, level, points: [x, y, …] }], cut at the tile's edge
+  const SLOW = { path: 1, track: 1, pedestrian: 1, service: 1.1, minor: 1.1, tertiary: 1.2, secondary: 1.4, primary: 1.7, trunk: 3, busway: 3 };   // how much longer a walker would go to avoid it
+  function read(buffer, tx, ty) {
+    const b = new Uint8Array(buffer), dv = new DataView(b.buffer, b.byteOffset, b.byteLength), words = new TextDecoder(); let p = 0;
+    const int = () => { let v = 0, m = 1, c; do { c = b[p++]; v += (c & 127) * m; m *= 128 } while (c > 127); return v };
+    const fields = (end, take) => { while (p < end) { const t = int(), kind = t & 7, n = t >>> 3; if (kind === 2) { const stop = int() + p; take(n, stop); p = stop } else if (kind === 0) take(n, null, int()); else { const at = p; p += kind === 5 ? 4 : 8; take(n, null, null, at) } } };
+    const text = end => words.decode(b.subarray(p, end)), list = end => { const a = []; while (p < end) a.push(int()); return a }, out = [];
+    fields(b.length, (n, end) => {
+      if (n !== 3) return; const start = p; let name = ""; fields(end, (k, e) => { if (k === 1) name = text(e) }); if (name !== "transportation") return;
+      p = start; const names = [], values = [], found = []; let extent = SIDE;
+      fields(end, (k, e, v) => {
+        if (k === 3) names.push(text(e)); else if (k === 5) extent = v;
+        else if (k === 4) { let value = null; fields(e, (q, s, i, at) => { value = s ? text(s) : at !== undefined ? (q === 2 ? dv.getFloat32(at, true) : dv.getFloat64(at, true)) : q === 6 ? (i % 2 ? -(i + 1) / 2 : i / 2) : i }); values.push(value) }
+        else if (k === 2) { const f = { tags: [], shape: [], type: 0 }; fields(e, (q, s, i) => { if (q === 2) f.tags = list(s); else if (q === 4) f.shape = list(s); else if (q === 3) f.type = i }); found.push(f) }
+      });
+      for (const f of found) {
+        if (f.type !== 2) continue; const tag = {}; for (let i = 0; i < f.tags.length; i += 2) tag[names[f.tags[i]]] = values[f.tags[i + 1]];
+        let slow = SLOW[tag.class]; if (!slow || tag.foot === "no") continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
+        const level = tag.brunnel === "bridge" ? 1 : tag.brunnel === "tunnel" ? -1 : 0, m = SIDE / extent; let x = 0, y = 0, line = null;
+        const close = () => { if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push({ kind: tag.subclass || tag.class, slow, level, points }) };
+        for (let i = 0; i < f.shape.length;) { const op = f.shape[i] & 7, count = f.shape[i++] >>> 3; for (let c = 0; c < count && op < 3; c++) { const a = f.shape[i++], d = f.shape[i++]; x += (a >>> 1) ^ -(a & 1); y += (d >>> 1) ^ -(d & 1); if (op === 1) { close(); line = [] } line.push(Math.round(tx * SIDE + x * m), Math.round(ty * SIDE + y * m)) } } close();
+      }
+    });
+    return out;
+  }
+  function cut(q, x0, y0) {   // tiles overlap a little: each keeps only what is inside its own square
+    const out = []; let line = [];
+    for (let i = 0; i + 3 < q.length; i += 2) {
+      const [ax, ay, bx, by] = [q[i], q[i + 1], q[i + 2], q[i + 3]], dx = bx - ax, dy = by - ay; let a = 0, b = 1, ok = true;
+      for (const [d, lo] of [[-dx, ax - x0], [dx, x0 + SIDE - ax], [-dy, ay - y0], [dy, y0 + SIDE - ay]]) { if (d === 0) { if (lo < 0) ok = false } else if (d < 0) a = Math.max(a, lo / d); else b = Math.min(b, lo / d) }
+      if (!ok || a >= b) { if (line.length > 2) out.push(line); line = []; continue }
+      const at = t => [Math.round(ax + t * dx), Math.round(ay + t * dy)], s = at(a), e = at(b); if (!line.length || a > 0) { if (line.length > 2) out.push(line); line = [...s] } if (e[0] !== line.at(-2) || e[1] !== line.at(-1)) line.push(...e); if (b < 1) { if (line.length > 2) out.push(line); line = [] }
+    }
+    if (line.length > 2) out.push(line); return out;
+  }
+
+  // ---- The network of several tiles. The tiles' lines are slightly simplified, so a side trail may end next to a line instead of on it: such ends are joined, and so are lines that cross at the same level
+  const NEAR = 7, CELL = 128, key = (x, y) => x * KEY + y, spot = k => [Math.floor(k / KEY), k % KEY];
+  function onto(px, py, s) { const dx = s.bx - s.ax, dy = s.by - s.ay, t = Math.min(1, Math.max(0, ((px - s.ax) * dx + (py - s.ay) * dy) / (dx * dx + dy * dy || 1))), x = s.ax + t * dx, y = s.ay + t * dy; return { x, y, t, far: Math.hypot(px - x, py - y) } }
+  function network(lines) {
+    const segments = [], cells = new Map(), next = new Map();
+    lines.forEach((l, line) => { const q = l.points; for (let i = 0; i + 3 < q.length; i += 2) segments.push({ ax: q[i], ay: q[i + 1], bx: q[i + 2], by: q[i + 3], line, slow: l.slow, level: l.level, kind: l.kind, cuts: [] }) });
+    const each = (x0, y0, x1, y1, f) => { for (let x = Math.floor(x0 / CELL); x <= Math.floor(x1 / CELL); x++) for (let y = Math.floor(y0 / CELL); y <= Math.floor(y1 / CELL); y++) f(key(x, y)) };
+    for (const s of segments) each(Math.min(s.ax, s.bx), Math.min(s.ay, s.by), Math.max(s.ax, s.bx), Math.max(s.ay, s.by), k => { const c = cells.get(k); c ? c.push(s) : cells.set(k, [s]) });
+    const around = (x, y, r) => { const got = new Set(); each(x - r, y - r, x + r, y + r, k => cells.get(k)?.forEach(s => got.add(s))); return got };
+    const edge = (a, b, slow) => { if (a === b) return; const [ax, ay] = spot(a), [bx, by] = spot(b), cost = Math.hypot(ax - bx, ay - by) * scale(ay) * slow; for (const [f, t] of [[a, b], [b, a]]) { const n = next.get(f); n ? n.push([t, cost]) : next.set(f, [[t, cost]]) } };
+    lines.forEach((l, line) => { const q = l.points; for (const i of [0, q.length - 2]) for (const s of around(q[i], q[i + 1], NEAR)) { if (s.line === line) continue; const o = onto(q[i], q[i + 1], s); if (o.far > NEAR) continue; const x = Math.round(o.x), y = Math.round(o.y); s.cuts.push([o.t, key(x, y)]); edge(key(q[i], q[i + 1]), key(x, y), 1) } });
+    for (const c of cells.values()) for (let i = 0; i < c.length; i++) for (let j = 0; j < i; j++) {
+      const s = c[i], o = c[j]; if (s.line === o.line || s.level !== o.level) continue;
+      const rx = s.bx - s.ax, ry = s.by - s.ay, qx = o.bx - o.ax, qy = o.by - o.ay, d = rx * qy - ry * qx; if (!d) continue;
+      const t = ((o.ax - s.ax) * qy - (o.ay - s.ay) * qx) / d, w = ((o.ax - s.ax) * ry - (o.ay - s.ay) * rx) / d; if (t <= 0 || t >= 1 || w <= 0 || w >= 1) continue;
+      const k = key(Math.round(s.ax + t * rx), Math.round(s.ay + t * ry)); s.cuts.push([t, k]); o.cuts.push([w, k]);
+    }
+    for (const s of segments) { let from = key(s.ax, s.ay); for (const [, k] of s.cuts.sort((a, b) => a[0] - b[0])) { edge(from, k, s.slow); from = k } edge(from, key(s.bx, s.by), s.slow) }
+    const nearest = ([x, y], reach) => { let best = null; const r = reach / scale(y); for (const s of around(x, y, r)) { const o = onto(x, y, s); if (o.far <= r && (!best || o.far < best.far)) best = { ...o, s } } return best && { at: [best.x, best.y], s: best.s, t: best.t, meters: best.far * scale(y) } };
+    return { next, nearest };
+  }
+  // The shortest way between two places on the network, as nearest() gives them; null if they are not connected
+  function way(net, a, b) {
+    const ends = q => { const list = [[0, key(q.s.ax, q.s.ay)], ...q.s.cuts, [1, key(q.s.bx, q.s.by)]], i = Math.max(1, list.findIndex(c => c[0] >= q.t)); return [list[i - 1], list[i]].map(([t, k]) => { const [x, y] = spot(k); return [k, Math.hypot(q.at[0] - x, q.at[1] - y) * scale(y) * q.s.slow, t] }) };
+    const A = ends(a), B = new Map(ends(b).map(([k, c]) => [k, c])), cost = new Map(), from = new Map(), heap = [], [gx, gy] = b.at, m = Math.min(scale(a.at[1]), scale(gy)) * .97, guess = k => { const [x, y] = spot(k); return Math.hypot(x - gx, y - gy) * m };
+    const push = (f, k) => { let i = heap.push([f, k]) - 1; while (i) { const u = i - 1 >> 1; if (heap[u][0] <= heap[i][0]) break; [heap[u], heap[i]] = [heap[i], heap[u]]; i = u } }, pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (; ;) { let c = 2 * i + 1; if (c >= heap.length) break; if (c + 1 < heap.length && heap[c + 1][0] < heap[c][0]) c++; if (heap[i][0] <= heap[c][0]) break; [heap[c], heap[i]] = [heap[i], heap[c]]; i = c } } return top };
+    let best = Infinity, last = null; if (a.s === b.s) { const direct = Math.hypot(a.at[0] - gx, a.at[1] - gy) * scale(gy) * a.s.slow; best = direct }   // both on one straight piece
+    for (const [k, c] of A) if (c < (cost.get(k) ?? Infinity)) { cost.set(k, c); from.set(k, null); push(c + guess(k), k) }
+    const done = new Set(); while (heap.length) { const [f, k] = pop(); if (f >= best) break; if (done.has(k)) continue; done.add(k); const c = cost.get(k); if (B.has(k) && c + B.get(k) < best) { best = c + B.get(k); last = k } for (const [n, w] of net.next.get(k) ?? []) if (c + w < (cost.get(n) ?? Infinity)) { cost.set(n, c + w); from.set(n, k); push(c + w + guess(n), n) } }
+    if (best === Infinity) return null; const points = [b.at]; for (let k = last; k !== null; k = from.get(k)) points.push(spot(k)); points.push(a.at); return { cost: best, points: points.reverse() };
+  }
+
+  // ---- Which tiles a leg needs: those that a way of a given length between its ends could touch
+  function around(a, b, meters) {
+    const s = scale((a[1] + b[1]) / 2), straight = Math.hypot(a[0] - b[0], a[1] - b[1]), sum = Math.max(meters / s, straight + 1), pad = (sum - straight) / 2 + 1, out = [], half = SIDE * Math.SQRT1_2;
+    for (let x = Math.floor((Math.min(a[0], b[0]) - pad) / SIDE); x <= Math.floor((Math.max(a[0], b[0]) + pad) / SIDE); x++) for (let y = Math.floor((Math.min(a[1], b[1]) - pad) / SIDE); y <= Math.floor((Math.max(a[1], b[1]) + pad) / SIDE); y++) { const cx = (x + .5) * SIDE, cy = (y + .5) * SIDE; if (Math.hypot(cx - a[0], cy - a[1]) + Math.hypot(cx - b[0], cy - b[1]) <= sum + 2 * half) out.push([x, y]) }
+    return out;
+  }
+  const length = points => points.reduce((sum, p, i) => i ? sum + Math.hypot(p[0] - points[i - 1][0], p[1] - points[i - 1][1]) * scale(p[1]) : 0, 0);
+  /** A leg along roads and trails. from, to: [lat, lon]; load(x, y): the lines of that tile (read); reach: how far, in meters, a road or trail may be.
+   *  Gives { points: [[lat, lon], …], meters } or { why: "far" | "none" | "apart", end }: too long to search, nothing near an end, or not connected */
+  async function leg(from, to, load, reach = 150, most = 160) {
+    const a = unit(...from), b = unit(...to), straight = length([a, b]); let wide = Math.max(straight * 1.35, straight + 1500), had = null, got = null;
+    for (let go = 0; go < 4; go++) {
+      const tiles = around(a, b, wide); if (tiles.length > most) return got ?? { why: go ? "apart" : "far" };
+      const net = network((await Promise.all(tiles.map(([x, y]) => load(x, y)))).flat()), p = net.nearest(a, reach), q = net.nearest(b, reach); if (!p || !q) return { why: "none", end: q && place(q.at) };   // with the end on its trail, if that has one
+      const w = way(net, p, q); if (w) { got = { points: w.points.map(place), meters: length(w.points), tiles: tiles.length }; if (w.cost <= wide) return got; wide = w.cost + 1 } else wide *= 1.8;   // a shorter way may run outside: look there too
+    }
+    return got ?? { why: "apart" };
+  }
+  return { Z, SIDE, unit, place, read, cut, network, way, around, length, leg };
+})();

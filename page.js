@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id), W = weather, MINUTE = 60e3;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
 const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
-const live = k => set.mode !== "forecast" && set.on[k];   // shown now: nothing of this while the forecast shows
+const live = k => set.mode === "now" && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const keep = () => { try { localStorage.setItem("highroute", JSON.stringify(set)) } catch { } };
 const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return r[kind]() };
 
@@ -15,7 +15,7 @@ map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomrigh
 // ---- What could not be loaded: said until it works again, as an empty layer looks like good weather
 const troubles = new Map();
 function trouble(what, text) { text ? troubles.set(what, text) : troubles.delete(what); $("say").textContent = [...troubles.values()].join(" "); $("say").className = [...troubles.values()].some(t => /not/.test(t)) ? "bad" : ""; low() }
-function low() { $("low").hidden = set.mode !== "forecast" && !live("radar") && !live("lightning") && !live("recent") && !troubles.size }
+function low() { $("low").hidden = set.mode === "now" && !live("radar") && !live("lightning") && !live("recent") && !troubles.size }
 
 // ---- Pictures of the area in view, one for each layer and time
 const view = () => { const s = map.getSize(), b = map.getPixelBounds(), at = p => map.options.crs.project(map.unproject(p)), a = at(b.getBottomLeft()), c = at(b.getTopRight()); return { box: [a.x, a.y, c.x, c.y], size: [s.x, s.y], bounds: map.getBounds() } };

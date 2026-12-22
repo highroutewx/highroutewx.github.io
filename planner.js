@@ -1,0 +1,205 @@
+// The route planner: drawing, importing and saving routes, their times, and the forecast along the way. The numbers come from trails.js, trip.js and forecast.js
+"use strict";
+(() => {
+const FC = forecast, P = trip, HOUR = P.HOUR, { amount, svg, when } = shared, planning = () => set.mode === "route";
+map.createPane("route").style.cssText = "z-index:420;pointer-events:none";
+
+// ---- The routes kept on this device. A route: { id, name, type, pace, start, points }. A point: { id, lat, lon, line: the way there from the point before, how: "snap" | "straight" | "file", stop, name, stay, fixed }.
+// Points are never changed, only replaced: that makes undoing simple
+const LEFT = "highroute-routes", newId = () => Math.random().toString(36).slice(2, 10), soon = () => { const d = new Date(); d.setDate(d.getDate() + 1); return d.setHours(8, 0, 0, 0) };
+const blank = () => ({ id: newId(), name: "", type: route?.type ?? "hike", pace: route?.pace ?? "normal", start: soon(), points: [] });
+let route = null, book = (() => { try { const a = JSON.parse(localStorage.getItem(LEFT)); return Array.isArray(a?.routes) ? a : null } catch { return null } })() ?? { open: null, routes: [] };
+route = book.routes.find(r => r.id === book.open) ?? blank();
+function store() {
+  const i = book.routes.findIndex(r => r.id === route.id); if (route.points.length > 1) i < 0 ? book.routes.unshift(route) : book.routes[i] = route; else if (i >= 0 && !route.points.length) book.routes.splice(i, 1); book.open = route.id;
+  try { localStorage.setItem(LEFT, JSON.stringify(book, (k, v) => typeof v === "number" && !Number.isInteger(v) ? +v.toFixed(5) : v)); trouble("store") } catch { trouble("store", "This route could not be saved: the browser's storage is full.") }
+}
+let past = [], drawing = false, more = false; if (set.snap === undefined) set.snap = true;
+function change(points, undoable = true) { if (undoable) { past.push(route.points); if (past.length > 60) past.shift() } route = { ...route, points }; store(); paint(); work() }
+const alter = (id, props, undoable) => change(route.points.map(p => p.id === id ? { ...p, ...props } : p), undoable);
+
+// ---- Following roads and trails. Tiles of OpenFreeMap, at most 4 at a time; each is kept as its lines
+const tiles = new Map(), waiting = []; let loading = 0, source = null;
+const pump = () => { while (loading < 4 && waiting.length) { loading++; waiting.shift()().finally(() => { loading--; pump() }) } };
+const address = () => source ??= fetched("https://tiles.openfreemap.org/planet").then(a => a.tiles[0]).catch(e => { source = null; throw e });
+function linesOf(x, y) {
+  const k = x + "," + y; let had = tiles.get(k); if (had) { tiles.delete(k); tiles.set(k, had); return had }
+  had = new Promise((done, fail) => { waiting.push(async () => { try { const r = await fetch((await address()).replace("{z}", trails.Z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return done([]); if (!r.ok) throw Error(r.status); done(trails.read(await r.arrayBuffer(), x, y)) } catch (e) { tiles.delete(k); fail(e) } }); pump() });
+  tiles.set(k, had); if (tiles.size > 400) tiles.delete(tiles.keys().next().value); return had;
+}
+const WHY = { none: "No road or trail near that point: drawn as a straight line.", far: "Too far apart to follow trails: drawn as a straight line. Add points in between.", apart: "No connected way there: drawn as a straight line.", failed: "Trails could not be loaded: drawn as a straight line." };
+let chain = Promise.resolve(), jobs = 0, said = "";
+const at = p => [p.lat, p.lon], still = (p, q) => p.lat === q.lat && p.lon === q.lon, resume = () => { for (const p of route.points) if (p.how === "wait") find(p.id) };
+// The way to a point from the one before, one after the other, as a snapped point moves onto its trail. moves: whether the points may
+function find(id, moves = true) {
+  if (!jobs++) said = ""; trouble("snap", "Following trails…");
+  chain = chain.then(async () => {
+    const i = route.points.findIndex(p => p.id === id); if (i < 1) return; const a = route.points[i - 1], b = route.points[i], reach = Math.min(1200, Math.max(40, 28 * 40075017 / 256 / 2 ** map.getZoom() * Math.cos(b.lat * Math.PI / 180)));
+    let got; try { got = await trails.leg(at(a), at(b), linesOf, reach) } catch { got = { why: "failed" } }
+    const now = route.points, j = now.findIndex(p => p.id === id); if (j < 1 || now[j].how !== "wait" || !still(now[j], b) || !still(now[j - 1], a)) return;   // moved in the meantime: another search follows
+    const next = now.slice(), A = now[j - 1], B = now[j]; if (got.points) {
+      const line = got.points.slice(), first = j === 1 && moves, last = moves && !(now[j + 1] && now[j + 1].how !== "straight" && now[j + 1].how !== "wait"); if (!first && P.meters(at(a), line[0]) > 1) line.unshift(at(a)); if (!last && P.meters(at(b), line.at(-1)) > 1) line.push(at(b));
+      if (first) next[0] = { ...A, lat: line[0][0], lon: line[0][1] }; next[j] = { ...B, lat: line.at(-1)[0], lon: line.at(-1)[1], line, how: "snap" }; if (now[j + 1] && last) next[j + 1] = { ...now[j + 1], line: [line.at(-1), ...now[j + 1].line.slice(1)] };
+    } else { said = WHY[got.why]; const end = moves && !now[j + 1] && got.end || at(b); next[j] = { ...B, lat: end[0], lon: end[1], line: [at(a), end], how: "straight" } }
+    change(next, false);
+  }).catch(() => { }).finally(() => { if (!--jobs) trouble("snap", said) });
+}
+function add(latlng) {
+  const { lat, lng: lon } = latlng, prev = route.points.at(-1), p = { id: newId(), lat, lon, ...(prev ? { line: [at(prev), [lat, lon]], how: set.snap ? "wait" : "straight" } : {}) }; trouble("snap"); change([...route.points, p]); if (prev && set.snap) find(p.id);
+}
+function redo(points, ids) { change(points); for (const id of ids) { const p = route.points.find(q => q.id === id); if (p?.how === "wait") find(id, false) } }
+function moved(id, { lat, lng: lon }) {
+  const i = route.points.findIndex(p => p.id === id), a = route.points[i - 1], b = route.points[i + 1], next = route.points.slice(), how = set.snap ? "wait" : "straight"; next[i] = { ...next[i], lat, lon, ...(a ? { line: [at(a), [lat, lon]], how } : {}) }; if (b) next[i + 1] = { ...b, line: [[lat, lon], at(b)], how }; change(next);
+  if (set.snap) { if (a) find(id); if (b) find(b.id, !a) }
+}
+function drop(id) {
+  const i = route.points.findIndex(p => p.id === id), p = route.points[i], b = route.points[i + 1], next = route.points.filter(q => q !== p); if (!next.length) return change([]);
+  if (i === 0) { const { line, how, fixed, ...rest } = next[0]; next[0] = rest; return change(next) } if (!b) return change(next);
+  const whole = p.split || p.how === "file" || b.how === "file"; next[i] = { ...b, fixed: null, split: b.split && p.split, line: whole ? [...p.line, ...b.line.slice(1)] : [at(next[i - 1]), at(b)], how: whole ? b.how : set.snap ? "wait" : "straight" }; whole ? change(next) : redo(next, [b.id]);
+}
+function stopHere(latlng) {   // a stop on the line, which cuts the way there in two
+  let best = null; route.points.forEach((p, i) => { if (!i) return; const o = P.onLine(p.line, at({ lat: latlng.lat, lon: latlng.lng })); if (o && (!best || o.far < best.far)) best = { ...o, k: i } }); if (!best) return;
+  const b = route.points[best.k], s = { id: newId(), lat: best.at[0], lon: best.at[1], line: [...b.line.slice(0, best.i + 1), best.at], how: b.how, stop: true, stay: 15, split: true }, next = route.points.slice(); next.splice(best.k, 1, s, { ...b, line: [best.at, ...b.line.slice(best.i + 1)], fixed: null }); change(next); return s;
+}
+
+// ---- On the map
+let drawnLines = [], pins = L.layerGroup().addTo(map), here = null; const renderer = L.svg({ pane: "route", padding: .4 });
+const stopsOf = () => route.points.filter((p, i, a) => i === 0 || i === a.length - 1 || p.stop);
+function paint() {
+  drawnLines.forEach(l => l.remove()); drawnLines = []; pins.clearLayers(); const on = planning(), rest = route.points.slice(1);
+  for (const [look, pane] of [[{ color: "#04130c", weight: 7, opacity: .75 }], [{ color: "#3fdc97", weight: 3.6, opacity: 1 }]]) for (const straight of [false, true]) { const part = rest.filter(p => (p.how === "straight" || p.how === "wait") === straight).map(p => p.line); if (part.length) drawnLines.push(L.polyline(part, { renderer, interactive: false, smoothFactor: 1, lineJoin: "round", ...look, ...(straight && look.weight < 5 ? { dashArray: "7 7" } : {}) }).addTo(map)) }
+  if (on) {
+    if (rest.length) drawnLines.push(L.polyline(rest.map(p => p.line), { color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); linePopup(e.latlng) }).addTo(map));
+    const stops = stopsOf(); for (const p of route.points) { const n = stops.indexOf(p), name = n < 0 ? "Point of the route" : p.name || label(n, stops.length), m = L.marker(at(p), { draggable: true, title: name, alt: name, zIndexOffset: n < 0 ? 0 : 500, icon: L.divIcon({ className: "pin", html: n < 0 ? "<div></div>" : `<div class="stop">${n + 1}</div>` }) }); m.on("dragend", () => moved(p.id, m.getLatLng())).on("click", () => { if (drawing && p === route.points[0] && route.points.length > 2) return add(m.getLatLng()); pointPopup(p.id) }).addTo(pins) }
+  }
+  $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
+}
+const label = (n, count) => n === 0 ? "Start" : n === count - 1 ? "End" : `Stop ${n + 1}`;
+function pointPopup(id) {
+  const p = route.points.find(q => q.id === id), stops = stopsOf(), n = stops.indexOf(p), i = route.points.indexOf(p), middle = i > 0 && i < route.points.length - 1, name = el("input", { value: p.name ?? "", placeholder: "Name", ariaLabel: "Name of this stop", maxLength: 60, onchange: () => alter(id, { name: name.value.trim() }) });
+  popup(at(p), el("div", { className: "pop" }, el("h2", { textContent: n < 0 ? "Point of the route" : label(n, stops.length) }), ...(n < 0 ? [] : [name]), ...(middle ? [el("button", { textContent: p.stop ? "No stop here" : "Make this a stop", onclick() { map.closePopup(); alter(id, p.stop ? { stop: false, stay: 0, fixed: null } : { stop: true, stay: 15 }) } })] : []), el("button", { textContent: "Delete point", onclick() { map.closePopup(); drop(id) } })));
+}
+function linePopup(latlng) { popup(latlng, el("div", { className: "pop" }, el("h2", { textContent: "Route" }), el("button", { textContent: "Add a stop here", onclick() { map.closePopup(); const s = stopHere(latlng); if (s) pointPopup(s.id) } }))) }
+map.on("click", e => { if (planning() && drawing) add(e.latlng.wrap()) });
+
+// ---- Heights, from the same terrain data as Snow Stake's shading: a picture whose colors are meters
+const grounds = new Map();
+function groundAt(z, x, y) {
+  const k = [z, x, y].join("/"); let had = grounds.get(k); if (had) return had;
+  had = (async () => { const m = await createImageBitmap(await fetched(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${k}.png`, "blob"), { colorSpaceConversion: "none", premultiplyAlpha: "none" }), c = new OffscreenCanvas(256, 256).getContext("2d", { willReadFrequently: true }); c.drawImage(m, 0, 0); m.close(); const d = c.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536); for (let i = 0; i < 65536; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; return h })();
+  had.catch(() => grounds.delete(k)); grounds.set(k, had); if (grounds.size > 80) grounds.delete(grounds.keys().next().value); return had;
+}
+async function heights(list) {
+  const z = list.at(-1).d > 60000 ? 12 : 13, all = 256 * 2 ** z, spots = list.map(s => { const [x, y] = trails.unit(s.lat, s.lon).map(v => v / trails.SIDE / 2 ** trails.Z * all - .5); return [x, y] }), need = new Map(), tile = (x, y) => [Math.floor(x / 256), Math.floor(y / 256)].join();
+  for (const [x, y] of spots) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const k = tile(Math.floor(x) + a, Math.floor(y) + b); if (!need.has(k)) need.set(k, null) }
+  const got = await Promise.allSettled([...need.keys()].map(async k => need.set(k, await groundAt(z, ...k.split(","))))), pick = (x, y) => need.get(tile(x, y))?.[(y & 255) * 256 + (x & 255)] ?? null;
+  const raw = spots.map(([x, y]) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, q = [pick(i, j), pick(i + 1, j), pick(i, j + 1), pick(i + 1, j + 1)]; return q.includes(null) ? null : (q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[2] * (1 - u) + q[3] * u) * v });
+  return { h: P.smooth(raw), failed: got.some(g => g.status === "rejected") };
+}
+
+// ---- The trip worked out: samples with heights, times, forecast
+let list = null, plan = null, weatherAt = null, turnPlan = 0, turnSky = 0, wake, skyState = "";
+async function work() {
+  const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = null; trouble("heights"); return show() }
+  const next = P.samples(route.points, P.spacing(route.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
+  if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = null }
+  list = next; timing(); sky();
+}
+function timing() { if (!list) return show(); plan = P.schedule(list, stopsOf(), route.type, route.pace, route.start); show() }
+function sky() {   // asked only while the forecast is open, and once the route has been still for a moment
+  clearTimeout(wake); if (!more || !list || !planning() || weatherAt && Date.now() - weatherAt.asked < 30 * MINUTE) return; const mine = ++turnSky, from = list; skyState = "Loading the forecast…"; show();
+  wake = setTimeout(async () => {
+    try { const spots = P.places(from), got = [].concat(await fetched(FC.along(spots))); if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), all: spots.map((s, i) => ({ d: s.d, hours: FC.readSpot(got[i], Date.now()).hours })) }; skyState = "" } catch { if (mine !== turnSky) return; skyState = "The forecast could not be loaded." } show();
+  }, weatherAt ? 50 : 700);
+}
+
+// ---- The panel
+const far = m => set.metric ? `${(m / 1000).toFixed(m < 99500 ? 1 : 0)} km` : `${(m / 1609.344).toFixed(m < 160000 ? 1 : 0)} mi`, high = m => set.metric ? `${Math.round(m)} m` : `${Math.round(m * 3.28084).toLocaleString()} ft`, lasts = min => { const m = Math.round(min); return m < 60 ? `${m} min` : `${Math.floor(m / 60)} h${m % 60 ? ` ${m % 60} min` : ""}` };
+const local = t => { const d = new Date(t), two = v => String(v).padStart(2, "0"); return `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}T${two(d.getHours())}:${two(d.getMinutes())}` }, clockOf = t => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+const picker = (name, options, value, then) => { const s = el("select", { onchange: () => then(s.value) }, ...Object.entries(options).map(([k, [text]]) => el("option", { value: k, textContent: text }))); s.value = value; return el("label", {}, name, s) };
+const timer = (name, t, then) => { const i = el("input", { type: "datetime-local", value: local(t), onchange() { const v = Date.parse(i.value); if (!Number.isFinite(v)) { i.value = local(t); return } then(v) } }); return el("label", {}, name, i) };
+const reset = props => { route = { ...route, ...props }; store(); timing(); sky() };
+function sorry(text) { trouble("times", text); show(); setTimeout(() => trouble("times"), 6000) }
+function show() {
+  const box = $("plan"); box.hidden = !planning(); if (!planning()) return; const n = route.points.length, was = $("planmore")?.scrollTop ?? 0;
+  if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
+  const { up, down } = P.climb(list.map(s => s.h)), name = el("input", { className: "name", value: route.name, placeholder: "Name this route", ariaLabel: "Name of the route", maxLength: 80, onchange: () => { route = { ...route, name: name.value.trim() }; store() } });
+  const how = el("div", { className: "how" }, timer("Start", route.start, v => reset({ start: v })), picker("By", P.TYPES, route.type, type => reset({ type })), picker("Pace", P.PACES, route.pace, pace => reset({ pace })));
+  box.replaceChildren(el("div", { className: "top" }, name, el("button", { textContent: more ? "Less" : "Times, forecast", ariaExpanded: more, onclick() { more = !more; show(); sky(); fit() } })), el("div", { className: "sums", textContent: `${far(list.at(-1).d)}, ${list.some(s => s.h !== null) ? `up ${high(up)}, down ${high(down)}, ` : ""}${lasts((plan.end - plan.start) / 60e3)}` }));
+  if (!more) box.append(how); else { const m = el("div", { id: "planmore" }, how, ...details()); box.append(m); m.scrollTop = was } low();
+}
+function details() {
+  const u = W.units(set.metric), out = [], hrs = weatherAt ? P.hours(list, plan, weatherAt.all) : null, known = hrs?.filter(Boolean) ?? [], late = plan.start < Date.now() - HOUR;
+  if (late) out.push(el("p", { className: "wx", textContent: "The start is in the past: choose a later one for a forecast." }));
+  else if (!weatherAt) { if (skyState) out.push(el("p", { className: "wx", textContent: skyState }), ...(/not/.test(skyState) ? [el("button", { textContent: "Try again", onclick: sky })] : [])) }
+  else if (!known.length) out.push(el("p", { className: "wx", textContent: "The forecast covers 15 days: this trip starts later." }));
+  else {
+    const t = known.map(h => h.temp).filter(v => v !== null), all = FC.total(known, known.length), gust = Math.max(...known.map(h => h.gust ?? h.wind ?? 0)), storm = known.map(h => h.storm).filter(v => v !== null), worst = known.reduce((a, h) => (h.gust ?? 0) > (a.gust ?? 0) ? h : a);
+    out.push(el("p", { className: "wx" }, el("b", { textContent: "On the way: " }), `${u.temp(Math.min(...t))} to ${u.temp(Math.max(...t))}, gusts to ${u.wind(gust)} ${u.speed}${gust ? ` (${clockOf(worst.t)})` : ""}, snow ${amount(all.snow, true)}, rain or mix ${amount(all.rain, false)}, lightning ${storm.length ? `${Math.round(Math.max(...storm))}%${storm.length < known.length ? " while covered" : ""}` : "not covered"}.${known.length < hrs.length ? " The forecast ends before the trip does." : ""}`), chart(hrs, u));
+  }
+  const stops = stopsOf(); stops.forEach((p, n) => {
+    const s = plan.stops[n], last = n === stops.length - 1, w = weatherAt && !late ? P.weather(weatherAt.all, list[s.i].d, s.arrive) : null, before = plan.stops[n - 1];
+    if (n) { const part = list.slice(before.i, s.i + 1), c = P.climb(part.map(q => q.h)), took = (s.arrive - before.leave) / 60e3; out.push(el("div", { className: "legat" }, `${far(part.at(-1).d - part[0].d)}, up ${high(c.up)}, down ${high(c.down)}, ${lasts(took)}${p.fixed != null ? ` (usual pace: ${lasts(s.pace)})` : ""} `, ...(p.fixed != null ? [el("button", { textContent: "Use the pace", onclick: () => alter(p.id, { fixed: null }) })] : []))) }
+    const name = el("input", { className: "name", value: p.name ?? "", placeholder: label(n, stops.length), ariaLabel: `Name of ${label(n, stops.length)}`, maxLength: 60, onchange: () => alter(p.id, { name: name.value.trim() }) });
+    out.push(el("div", { className: "stopat" }, el("i", { textContent: n + 1 }), el("div", {}, name, el("div", { className: "times" }, ...(n ? [timer("Arrive", s.arrive, v => { if (v <= before.leave) return sorry("Arrival must be after leaving the stop before."); alter(p.id, { fixed: (v - before.leave) / 60e3 }) })] : []), ...(last ? [] : [timer("Leave", s.leave, v => { if (!n) return reset({ start: v }); if (v < s.arrive) return sorry("Leaving must be after arriving."); alter(p.id, { stay: (v - s.arrive) / 60e3 }) })])), ...(w ? [el("div", { textContent: `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}${w.wind === null ? "" : `, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}`}` })] : []))));
+  });
+  out.push(el("p", { className: "soft", innerHTML: 'Times are in this device\'s time zone. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); return out;
+}
+function chart(hrs, u) {   // height, rain and snow, temperature, wind and lightning over the hours of the trip
+  const wide = 320, left = 38, right = 5, from = plan.start, to = plan.end, long = (to - from) / HOUR, x = t => left + (t - from) / (to - from) * (wide - left - right), box = svg("svg", { role: "img", "aria-label": "Height, rain and snow, temperature, wind and lightning during the trip" }), read = el("div", { className: "read", ariaLive: "polite" });
+  const text = (a, b, words, anchor = "end") => svg("text", { x: a, y: b, "text-anchor": anchor }, words), rule = y => svg("line", { x1: left, x2: wide - right, y1: y, y2: y, class: "grid" }), path = (pts, y, cls) => { let d = "", open = false; for (const [t, v] of pts) { if (v === null) { open = false; continue } d += `${open ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`; open = true } return svg("path", { d, class: cls }) };
+  const n = 120, steps = Array.from({ length: n + 1 }, (_, i) => { const t = from + (to - from) * i / n, p = P.where(list, plan, t); return { t, p, w: P.weather(weatherAt.all, p.d, t) } }); let top = 14; const tall = 38, gap = 24, strips = [];
+  const strip = (name, make) => { box.append(text(0, top - 6, name, "start"), rule(top), rule(top + tall)); make(top); strips.push(top); top += tall + gap }, scaled = (values, least, zero) => { const v = values.filter(q => q !== null); let lo = zero ? 0 : Math.min(...v), hi = Math.max(...v); if (hi - lo < least) hi = lo + least; const y0 = top; box.append(text(left - 4, y0 + 7, Math.round(hi).toLocaleString()), text(left - 4, y0 + tall, Math.round(lo).toLocaleString())); return v => y0 + tall - (v - lo) / (hi - lo) * tall };
+  for (const s of plan.stops) if (s.leave > s.arrive) box.append(svg("rect", { x: x(s.arrive), y: 14, width: Math.max(1, x(s.leave) - x(s.arrive)), height: 5 * tall + 4 * gap, class: "rest" }));
+  if (list.some(s => s.h !== null)) strip(`Height, ${set.metric ? "m" : "ft"}`, y0 => { const c = v => v === null ? null : set.metric ? v : v * 3.28084, y = scaled(steps.map(s => c(s.p.h)), set.metric ? 100 : 300), line = steps.filter(s => s.p.h !== null).map(s => `${x(s.t).toFixed(1)} ${y(c(s.p.h)).toFixed(1)}`); box.append(svg("path", { d: `M${x(from)} ${y0 + tall}L${line.join("L")}L${x(to)} ${y0 + tall}Z`, class: "rise" })) });
+  const group = long <= 30 ? 1 : long <= 90 ? 3 : 6, bars = []; for (let i = 0; i < hrs.length; i += group) { const some = hrs.slice(i, i + group).filter(Boolean); if (some.length) bars.push({ t: some[0].t, end: some.at(-1).end, water: some.reduce((a, h) => a + h.water, 0), snow: some.reduce((a, h) => a + h.snow, 0), kind: some.reduce((a, h) => h.water > a.water ? h : a).kind }) }
+  strip(`Water per ${group} h, ${set.metric ? "mm" : "in"}`, y0 => { const most = Math.max(...bars.map(b => b.water), set.metric ? 1 : 1.27); box.append(text(left - 4, y0 + 7, String(set.metric ? +most.toFixed(1) : +(most / 25.4).toFixed(2))), text(left - 4, y0 + tall, "0")); for (const b of bars) if (b.water >= .05) { const h = b.water / most * tall, a = x(b.t), z = x(b.end); box.append(svg("rect", { x: a + .4, y: y0 + tall - h, width: Math.max(1, z - a - .8), height: h, fill: `rgb(${W.SHADES[FC.KINDS[b.kind]][b.kind ? 5 : 2]})` })) } });
+  const pick = (k, c) => steps.map(s => [s.t, s.w?.[k] == null ? null : c(s.w[k])]), speed = k => k * (set.metric ? 1.852 : 1.15078);
+  strip(`Temperature, ${u.degree}`, () => { const p = pick("temp", f => set.metric ? (f - 32) / 1.8 : f); box.append(path(p, scaled(p.map(q => q[1]), 5), "warm")) });
+  strip(`Wind and gusts, ${u.speed}`, () => { const g = pick("gust", speed), v = pick("wind", speed), y = scaled([...g, ...v].map(q => q[1]), 10, true); box.append(path(g, y, "gust"), path(v, y, "wind")) });
+  strip("Chance of lightning, %", () => { const p = pick("storm", v => v); if (p.every(q => q[1] === null)) return box.append(text(left + 4, top + 22, "Not covered at this time", "start")); box.append(path(p, scaled(p.map(q => q[1]), 20, true), "bolt")) });
+  const end = top - gap, every = [1, 2, 3, 6, 12, 24, 48, 96].find(k => long / k <= 6) ?? 168; for (let d = new Date(from), t = new Date(d.getFullYear(), d.getMonth(), d.getDate()), i = 0; t <= to && i < 900; t = new Date(d.getFullYear(), d.getMonth(), d.getDate(), ++i * every)) if (t >= from) { const px = x(+t); box.append(svg("line", { x1: px, x2: px, y1: 14, y2: end, class: "grid" })); if (px > left + 8 && px < wide - 14) box.append(text(px, end + 12, t.getHours() || every >= 24 ? every >= 24 ? t.toLocaleDateString([], { month: "numeric", day: "numeric" }) : t.toLocaleTimeString([], { hour: "numeric" }) : t.toLocaleDateString([], { weekday: "short" }), "middle")) }
+  const mark = svg("line", { y1: 14, y2: end, class: "mark", visibility: "hidden" }); box.append(mark); box.setAttribute("viewBox", `0 0 ${wide} ${end + 16}`);
+  box.onpointermove = box.onpointerdown = e => {
+    const r = box.getBoundingClientRect(), t = Math.min(to, Math.max(from, from + ((e.clientX - r.left) / r.width * wide - left) / (wide - left - right) * (to - from))), p = P.where(list, plan, t), w = P.weather(weatherAt.all, p.d, t); mark.setAttribute("x1", x(t)); mark.setAttribute("x2", x(t)); mark.setAttribute("visibility", "visible");
+    here ??= L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: "pin", html: '<div class="here"></div>' }) }); here.setLatLng([p.lat, p.lon]).addTo(map);
+    read.textContent = `${clockOf(t)}, ${far(p.d)}${p.h === null ? "" : `, ${high(p.h)}`}${p.still ? ", at a stop" : ""}: ${w ? `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind ?? 0)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}${w.water >= .05 ? `, ${w.kind === 2 ? `snow ${amount(w.snow, true)}` : `${["rain", "mix", "", "freezing rain"][w.kind]} ${amount(w.water, false)}`} an hour` : ""}${w.storm === null ? "" : `, lightning ${Math.round(w.storm)}%`}` : "past the forecast"}`;
+  };
+  read.textContent = "Touch the chart to see where you are then, and the weather there."; return el("div", { className: "plot" }, box, read);
+}
+
+// ---- Importing, and the list of routes
+const cap = 20e6;
+async function open(file) {
+  try {
+    if (file.size > cap) throw Error("This file is larger than 20 MB."); const text = (await file.text()).replace(/^\uFEFF/, "").trim(); let got;
+    if (text.startsWith("{")) { try { got = P.readJSON(JSON.parse(text)) } catch { throw Error("This GeoJSON file could not be read.") } }
+    else if (text.startsWith("<")) { const doc = new DOMParser().parseFromString(text, "application/xml"); if (doc.querySelector("parsererror")) throw Error("This file is damaged."); got = P.readXML(doc) } else throw Error("Only GPX, KML and GeoJSON files can be imported.");
+    if (!got.lines.length) throw Error("There is no line in this file."); choose(got, file.name.replace(/\.[^.]+$/, ""));
+  } catch (e) { trouble("import", /^(This|Only|There)/.test(e.message) ? e.message + " It has not been imported." : "This file could not be read."); setTimeout(() => trouble("import"), 9000) }
+}
+const nearLine = (line, marks) => marks.map(m => ({ ...m, ...P.onLine(line, [m.lat, m.lon]) })).filter(m => m.far <= 150).sort((a, b) => a.d - b.d);
+function take(line, marks, name) {
+  line = P.simplify(line); const whole = P.long(line), points = [{ id: newId(), lat: line[0][0], lon: line[0][1] }]; let i = 0, from = line[0], last = 0;
+  for (const m of nearLine(line, marks)) { if (m.d < 30) { points[0].name ||= m.name; continue } if (whole - m.d < 30 || m.d - last < 30) continue; points.push({ id: newId(), lat: m.at[0], lon: m.at[1], line: [from, ...line.slice(i + 1, m.i + 1), m.at], how: "file", split: true, stop: true, stay: 15, name: m.name.slice(0, 60) }); i = m.i; from = m.at; last = m.d }
+  const end = line.at(-1); points.push({ id: newId(), lat: end[0], lon: end[1], line: [from, ...line.slice(i + 1)], how: "file", name: nearLine(line, marks).findLast(m => whole - m.d < 30)?.name.slice(0, 60) ?? "" });
+  switchTo({ ...blank(), name: name.slice(0, 80), points });
+}
+function switchTo(next) { route = next; past = []; drawing = false; list = plan = weatherAt = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
+function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...(innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [$("low").offsetWidth + 40, 90], paddingBottomRight: [80, 40] }), maxZoom: 15 }) }
+function choose(got, title) {
+  if (got.lines.length === 1 && !nearLine(got.lines[0].points, got.marks).length) return take(got.lines[0].points, [], got.lines[0].name || title);
+  const which = el("select", { ariaLabel: "Line to import" }, ...got.lines.map((l, i) => el("option", { value: i, textContent: `${l.name || `Line ${i + 1}`}, ${far(P.long(l.points))}` }))), check = el("input", { type: "checkbox", checked: true }), words = el("span"), marks = el("label", {}, check, " ", words), count = () => { const n = nearLine(got.lines[which.value].points, got.marks).length; marks.hidden = !n; words.textContent = `Make the ${n === 1 ? "marker" : `${n} markers`} along it ${n === 1 ? "a stop" : "stops"}` }; which.onchange = count; count(); check.style.cssText = "width:18px;height:18px;vertical-align:-4px";
+  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Import a route" }), ...(got.lines.length > 1 ? [el("label", {}, `This file has ${got.lines.length} lines. Route: `, which)] : []), marks, el("button", { textContent: "Import", onclick: () => take(got.lines[which.value].points, check.checked ? got.marks : [], got.lines[which.value].name || title) }), " ", el("button", { textContent: "Cancel", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
+}
+function catalog() {
+  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } book.routes = book.routes.filter(q => q !== r); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else store(); catalog() } }); return el("div", { className: "kept" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
+    el("p", { className: "soft", textContent: "Routes are kept in this browser only." }), el("button", { textContent: "New route", onclick() { switchTo(blank()); drawing = true; paint(); show() } }), " ", el("button", { textContent: "Close", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
+}
+$("rdraw").onclick = () => { drawing = !drawing; map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rundo").onclick = () => { if (!past.length) return; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
+$("rimport").onclick = () => $("rfile").click(); $("rfile").onchange = () => { const f = $("rfile").files[0]; $("rfile").value = ""; if (f) open(f) }; $("rlist").onclick = catalog;
+document.addEventListener("units", show);
+const CREDIT = 'Trails: <a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a>';
+function enter() { const on = planning(); $("routes").hidden = !on; map.attributionControl[on ? "addAttribution" : "removeAttribution"](CREDIT); if (!on) { drawing = false; here?.remove(); trouble("snap"); trouble("times"); trouble("import") } paint(); if (on && !list && route.points.length > 1) work(); else { show(); sky() } }
+document.addEventListener("mode", enter); enter(); resume();
+})();

@@ -1,6 +1,6 @@
 # High Route: plan
 
-Agreed in December 2026. Stages 1 and 2 built, with the sources below; stages 3 and 4 not yet.
+Agreed in December 2026. Stages 1 to 3 built, with the sources below; stage 4 not yet.
 
 ## Decisions
 
@@ -101,10 +101,25 @@ Differences from the plan above: the map reaches 11 days, not 15 (the spot forec
 
 Left for later: avalanche forecasts, roads and names over the satellite pictures, and the Android app.
 
+### Stage 3 as built (December 22, 2026)
+
+Everything runs in the page: no server, no account, no key.
+
+| Part | How | Notes |
+|---|---|---|
+| Snap to roads and trails | Our own (trails.js): OpenFreeMap's zoom 14 tiles, joined into a network on the device; shortest way, preferring small roads and trails | Compared with Valhalla's shortest route on 7 hikes and one town: within 38 m, most within a few meters. A road or trail counts within 28 pixels of the tap, at most 1.2 km. At most 160 tiles for one leg (about 20 km straight). The outside services tried (BRouter, Valhalla) are not used |
+| Import | GPX, KML, GeoJSON, read on the device, to 20 MB | Markers within 150 m of the line are offered as stops |
+| Heights | Terrain Tiles, zoom 13 (12 for routes over 60 km), smoothed over about 200 m | |
+| Pace | Munter's rule by type of travel, with slow, normal and fast | An edited arrival fixes that leg's time; later stops move along |
+| Forecast on the way | Open-Meteo, up to 24 places in one request, each at the route's height; loaded only while the times and forecast are open | 15 days, lightning about 8 |
+| Saved routes | The browser's storage | Until the sync code exists |
+
+Not built: hazard periods (stage 4), sync code, trip packages.
+
 ## Storage and servers
 
 - Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
-- A small Cloudflare Worker holds the routing service's key, which cannot be in a web page. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: stage 2 did not need it.
+- No Worker is needed for a routing key: snapping is our own (see stage 3). The sync code will need one. It runs on High Route's own Cloudflare account, made in December 2026, separate from Snow Stake's (check Cloudflare's terms that start January 15, 2027). R2 storage needs a payment card on file before it can be turned on, even within its free 10 GB: stage 2 did not need it.
 
 ## Avalanche hazard on routes
 

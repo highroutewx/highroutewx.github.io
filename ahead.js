@@ -155,13 +155,13 @@ map.on("popupopen", e => { if (!e.popup.getContent().classList?.contains("spotf"
 
 // ---- Switching between now and the forecast
 function mode() {
-  const on = ahead(); $("layers").hidden = on; $("aheads").hidden = !on; $("fore").hidden = !on; $("current").hidden = on; map.closePopup(); troubles.clear(); trouble("ahead");
-  for (const k in DRAW) DRAW[k](); $("radar").hidden = !live("radar"); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low();
+  const on = ahead(), now = set.mode === "now"; $("layers").hidden = !now; $("aheads").hidden = !on; $("fore").hidden = !on; $("current").hidden = !now; map.closePopup(); troubles.clear(); trouble("ahead");
+  for (const k in DRAW) DRAW[k](); $("radar").hidden = !live("radar"); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low(); document.dispatchEvent(new Event("mode"));
 }
-choice("mode", [["now", "Now"], ["forecast", "Forecast"]], "mode", mode);
+choice("mode", [["now", "Now"], ["forecast", "Forecast"], ["route", "Route"]], "mode", mode);
 choice("aheads", [["rain", "Rain, snow"], ["wind", "Wind"], ["temp", "Temp"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
 document.addEventListener("units", () => { aheadKey(); drawAhead() });
 let settleAhead; map.on("moveend resize", () => { clearTimeout(settleAhead); settleAhead = setTimeout(() => { if (ahead()) drawAhead() }, 350) });
 setInterval(() => { if (!document.hidden && ahead() && (Date.now() > (hoursAhead[0] ?? 0) || !runs)) startAhead() }, 5 * MINUTE); document.addEventListener("visibilitychange", () => { if (document.hidden) stopAhead(); else if (ahead() && Date.now() > (hoursAhead[0] ?? 0)) startAhead() });
-aheadIcon(); mode();
+aheadIcon(); mode(); window.shared = { amount, svg, when };   // for the route planner
 })();
