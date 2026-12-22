@@ -81,10 +81,10 @@
   }
   const uncovered = (kind, view, time) => wms(GEOMET, RADAR[kind].cover, view, { styles: "Radar-Coverage_Inv-LightGray", time });
   const lightning = (view, time) => wms(LIGHTNING, "ldn_lightning_strike_density", view, { time });
-  // Areas under a warning, drawn by each country's service. at: changes the address, so that the browser does not show an old picture
-  const warnings = (view, at) => [
-    get(NOAA + "eventdriven/rest/services/WWA/watch_warn_adv/MapServer/export", { bbox: view.box.map(Math.round), bboxSR: 3857, imageSR: 3857, size: view.size, format: "png32", transparent: true, layers: "show:0,1", f: "image", at }),
-    wms(GEOMET, "Current-Alerts", view, { at })];
+  // Areas under a warning, drawn by each country's service. at: changes the address, so that the browser does not show an old picture. sharp: pixels of the screen to one of the page
+  const warnings = ({ box, size }, at, sharp = 1) => { const k = Math.max(1, Math.min(sharp, 3, 4000 / Math.max(...size))), view = { box, size: size.map(v => Math.round(v * k)) }; return [
+    get(NOAA + "eventdriven/rest/services/WWA/watch_warn_adv/MapServer/export", { bbox: view.box.map(Math.round), bboxSR: 3857, imageSR: 3857, size: view.size, dpi: Math.round(96 * k), format: "png32", transparent: true, layers: "show:0,1", f: "image", at }),
+    wms(GEOMET, "Current-Alerts", view, { at })] };
   // How to ask each country whether anything is in effect in the middle 80% of a view (its edges may only touch an area). To check a blank picture
   function anyWarnings({ box: [w, s, e, n] }) {
     const x = (e - w) / 10, y = (n - s) / 10, box = [w + x, s + y, e - x, n - y], lon = v => v / 20037508.34 * 180, lat = v => Math.atan(Math.sinh(v / 6378137)) * 180 / Math.PI;

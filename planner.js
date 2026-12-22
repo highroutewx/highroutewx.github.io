@@ -440,7 +440,7 @@ shared.routes = { plain, count: () => book.routes.length, read: () => { fresh();
 } };
 const listing = () => $("book").open && $("booktitle")?.textContent === "Routes";
 function switchTo(next) { here?.remove(); route = next; past = []; drawing = false; list = plan = weatherAt = land = risks = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
-const room = () => innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: pane.open ? [26, pane.offsetHeight + 40] : [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [(pane.open ? pane : $("low")).offsetWidth + 40, 90], paddingBottomRight: [80, 40] };
+const room = () => innerWidth < 761 ? { paddingTopLeft: [26, 126 + (globalThis.above ?? 0)], paddingBottomRight: pane.open ? [26, pane.offsetHeight + 40] : [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [(pane.open ? pane : $("low")).offsetWidth + 40, 90], paddingBottomRight: [80, 40] };
 function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...room(), maxZoom: 15 }) }
 function choose(got, title) {
   if (got.lines.length === 1 && !got.lines[0].times && !nearLine(got.lines[0].points, got.marks).length) return take(got.lines[0], [], got.lines[0].name || title);

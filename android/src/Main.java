@@ -36,7 +36,8 @@ public class Main extends Activity {
     WebView page;
     Keep keep;                      // the copies for when there is no connection
     ValueCallback<Uri[]> choosing;  // the page waiting for a file
-    boolean full;   // only the map, without the phone's bars
+    boolean full;   // the map fills the whole screen, without the phone's bars
+    volatile int top, left, right;  // room the camera needs on each side then, in the page's pixels
     GeolocationPermissions.Callback asking;   // the page waiting to know where it is
     boolean failed;
 
@@ -61,28 +62,44 @@ public class Main extends Activity {
         page.setWebChromeClient(new Chrome());
         FrameLayout frame = new FrameLayout(this);
         frame.addView(page);
-        // The page stays clear of the bars, the camera and the keyboard
+        // The map goes up to every edge, and the page itself keeps its buttons clear of the camera, see room().
+        // Anything else stays clear of the bars, the camera and the keyboard
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams w = getWindow().getAttributes();
+            w.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(w);
+        }
         frame.setOnApplyWindowInsetsListener((v, in) -> {
             if (Build.VERSION.SDK_INT >= 30) {
-                Insets i = in.getInsets(full ? WindowInsets.Type.ime() : WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(i.left, i.top, i.right, i.bottom);
+                Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                v.setPadding(full ? 0 : i.left, full ? 0 : i.top, full ? 0 : i.right, i.bottom);
+                if (full) room(i.top, i.left, i.right); else room(0, 0, 0);
                 return WindowInsets.CONSUMED;
             }
-            if (full) v.setPadding(0, 0, 0, 0);
-            else v.setPadding(in.getSystemWindowInsetLeft(), in.getSystemWindowInsetTop(), in.getSystemWindowInsetRight(), in.getSystemWindowInsetBottom());
+            boolean camera = Build.VERSION.SDK_INT >= 28 && in.getDisplayCutout() != null;
+            int above = Math.max(camera ? in.getDisplayCutout().getSafeInsetTop() : 0, in.getSystemWindowInsetTop());
+            int before = Math.max(camera ? in.getDisplayCutout().getSafeInsetLeft() : 0, in.getSystemWindowInsetLeft());
+            int after = Math.max(camera ? in.getDisplayCutout().getSafeInsetRight() : 0, in.getSystemWindowInsetRight());
+            v.setPadding(full ? 0 : before, full ? 0 : above, full ? 0 : after, in.getSystemWindowInsetBottom());
+            if (full) room(above, before, after); else room(0, 0, 0);
             return in.consumeSystemWindowInsets();
         });
         setContentView(frame);
-        if (Build.VERSION.SDK_INT >= 28) {
-            WindowManager.LayoutParams look = getWindow().getAttributes();
-            look.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-            getWindow().setAttributes(look);
-        }
         setBars();
         if (state == null || page.restoreState(state) == null) page.loadUrl(HOME);
     }
 
-    /** In full screen the status and navigation bars are hidden, and a swipe from the edge shows them for a moment. */
+    /** Tells the page how far its buttons have to stay from the edges. */
+    void room(int above, int before, int after) {
+        float d = getResources().getDisplayMetrics().density;
+        int t = (int) Math.ceil(above / d), l = (int) Math.ceil(before / d), r = (int) Math.ceil(after / d);
+        if (t == top && l == left && r == right) return;
+        top = t; left = l; right = r;
+        page.evaluateJavascript("globalThis.cameraRoom?.(" + t + "," + l + "," + r + ")", null);
+    }
+
+    /** Over the map the status and navigation bars are hidden, and a swipe from the edge shows them for a moment. */
     void setBars() {
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -132,13 +149,11 @@ public class Main extends Activity {
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (!request.isForMainFrame()) return;
-            failed = true;
+            failed = true; full = false; setBars();
             view.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='margin:0;height:100vh;display:grid;place-content:center;"
                 + "gap:20px;background:#07130f;color:#ecfaf3;font:17px/1.5 sans-serif;text-align:center'><div>High Route could not load.<br>Check your connection.</div>"
                 + "<a style='color:#04130c;background:#3fdc97;padding:12px;border-radius:12px;text-decoration:none;font-weight:bold' href='" + HOME + "'>Try again</a>", "text/html", "utf-8", null);
         }
-
-        @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { if (full) { full = false; setBars(); } }
 
         @Override public void onPageFinished(WebView view, String url) {
             if (url == null || !url.startsWith(HOME)) return;
@@ -191,8 +206,11 @@ public class Main extends Activity {
             try { keep.map(sets); return true; } catch (JSONException | IOException e) { return false; }
         }
         @JavascriptInterface public void dropMap(String start) { keep.unmap(start); }
-        /** Full screen, with the button of the page */
-        @JavascriptInterface public void full(boolean on) { runOnUiThread(() -> { full = on; setBars(); }); }
+        /** The page asks for the whole screen as soon as it is there. Versions that have top() leave the room for the camera to it */
+        @JavascriptInterface public void full(boolean on) { runOnUiThread(() -> { if (on != full) { full = on; setBars(); } }); }
+        @JavascriptInterface public int top() { return top; }
+        @JavascriptInterface public int left() { return left; }
+        @JavascriptInterface public int right() { return right; }
         /** Downloads now, whatever the connection */
         @JavascriptInterface public void keepNow() { runOnUiThread(Main.this::askNotes); keep.begin(true); }
         /** Ends a download, and leaves what was there before. Versions that have this go on with the screen off */

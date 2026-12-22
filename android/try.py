@@ -42,20 +42,21 @@ KEPT = "JSON.parse(HighRouteApp.kept())"
 
 print(adb("install", "-r", sys.argv[1])); shell("input keyevent 82")
 print(shell("cmd overlay enable-exclusive --category com.android.internal.display.cutout.emulation.hole")); time.sleep(6)   # a camera in the screen
-start(); time.sleep(30); look("start")
+start(); time.sleep(30); look("start"); tap("Got it"); time.sleep(2)   # Android's own hint, the first time an app fills the screen
 check("page is open", page("document.querySelectorAll('#layers [data-k]').length") == 12, str(page("navigator.userAgent + ' ' + innerWidth + 'x' + innerHeight")))
-check("the page stays clear of the bars", page("innerHeight*devicePixelRatio") < int(re.search(r"x(\d+)", shell("wm size")).group(1)) - 40)
+tall = int(re.search(r"x(\d+)", shell("wm size")).group(1)); size = "innerHeight*devicePixelRatio"
+check("the map fills the screen", page(size) > tall - 10, f"{page(size)} of {tall}")
+check("the buttons stay clear of the camera", page("HighRouteApp.top()>0&&document.getElementById('top').getBoundingClientRect().top>=HighRouteApp.top()") is True, str(page("[HighRouteApp.top(),document.getElementById('top').getBoundingClientRect().top].join()")))
 check("the app tells its version", page("HighRouteApp.version()") > 0, str(page("HighRouteApp.version()")))
 check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
 check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
 page("document.getElementById('about').showModal()"); shell("input keyevent 4"); time.sleep(2)
 check("Back closes a window", page("document.getElementById('about').open") is False and APP in front())
 
-# Full screen: the page gets the whole screen, and Back leaves it
-tall = int(re.search(r"x(\d+)", shell("wm size")).group(1)); page("document.getElementById('bare').click()"); time.sleep(3); look("full")
-check("full screen fills the screen", page("innerHeight*devicePixelRatio") > tall - 10, str(page("innerHeight*devicePixelRatio")) + " of " + str(tall))
-tap("Got it"); time.sleep(2)   # Android's own hint, the first time an app fills the screen
-shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page("innerHeight*devicePixelRatio") < tall - 40 and APP in front())
+# Full screen: only the map, and Back brings the buttons back. The phone's bars stay away
+page("document.getElementById('bare').click()"); time.sleep(3); look("full")
+check("full screen shows only the map", page("getComputedStyle(document.getElementById('top')).display") == "none" and page(size) > tall - 10)
+shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page(size) > tall - 10 and APP in front())
 
 # A long press on the map opens the forecast of the spot, a tap does not
 page("[...document.querySelectorAll('#mode button')][1].click()"); time.sleep(3); shell("input tap 540 1150"); time.sleep(3)

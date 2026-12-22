@@ -81,7 +81,7 @@ async function trusted(url, i, v) {
   }
   throw Error("blank");
 }
-const drawWarnings = still("warnings", "warnings", .5, v => W.warnings(v, Math.floor(Date.now() / (2 * MINUTE))).map((u, i) => trusted(u, i, v)));
+const drawWarnings = still("warnings", "warnings", .5, v => W.warnings(v, Math.floor(Date.now() / (2 * MINUTE)), devicePixelRatio || 1).map((u, i) => trusted(u, i, v)));
 let struck = null;
 // Strikes as a glow with bolts on it: larger and whiter where there were more
 const BOLT = new Path2D("M3-12L-7 2h5l-3 10L7-3H1.5z"), lightColor = n => n < 3 ? "#ffe14d" : n < 6 ? "#fff07a" : n < 9 ? "#fffbd0" : "#fff";
@@ -364,7 +364,7 @@ async function drawStreams() {
   trouble("streams", got.some(g => g.status === "rejected") ? "Some stream gauges could not be loaded." : ""); place();
 }
 const drawReports = () => { drawStations(); drawSnow(); drawStreams() };
-const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
+const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 54), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, (innerWidth < 761 ? 112 : 80) + (globalThis.above ?? 0)], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
   tap++;
   const u = W.units(set.metric), rows = [], add = (a, b) => rows.push(el("dt", { textContent: a }), el("dd", { textContent: b })), title = el("h2", { textContent: s.name || s.id });
@@ -497,17 +497,20 @@ addEventListener("keydown", e => { if (e.key === "Escape" && !$("llist").hidden)
 $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $("info").onclick = () => $("about").showModal(); $("aboutclose").onclick = () => $("about").close();
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
 // On phones the map buttons sit above the lower panel, and as much lower as they need when it is tall
-const lift = () => { for (const id of ["side", "menu"]) document.body.style.setProperty("--" + id, Math.max(8, Math.min($("low").offsetHeight + 30, innerHeight - 114 - $(id).offsetHeight)) + "px") }, lifts = new ResizeObserver(lift); for (const id of ["low", "side", "menu"]) lifts.observe($(id)); addEventListener("resize", lift);
+const lift = () => { for (const id of ["side", "menu"]) document.body.style.setProperty("--" + id, Math.max(8, Math.min($("low").offsetHeight + 30, innerHeight - 114 - (globalThis.above ?? 0) - $(id).offsetHeight)) + "px") }, lifts = new ResizeObserver(lift); for (const id of ["low", "side", "menu"]) lifts.observe($(id)); addEventListener("resize", lift);
 const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => { layerList(false); menu($("menu").hidden) }; map.on("mousedown touchstart", () => menu(false));
 $("keys").onclick = () => { set.keys = !set.keys; keep(); low() };
 choice("airwhat", [["aqi", "AQI"], ["smoke", "Smoke"]], "air", () => { airLayer(); document.dispatchEvent(new Event("air")) });
 // On phones the row of forecast maps slides sideways; its end fades as long as there is more
 const rows = [$("aheads")], edges = () => rows.forEach(r => r.classList.toggle("end", r.scrollLeft + r.clientWidth >= r.scrollWidth - 4)); rows.forEach(r => { r.onscroll = edges; r.addEventListener("click", e => e.target.closest("button")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })) }); map.on("resize", edges);
 document.addEventListener("mode", () => { rows.forEach(r => { const on = r.querySelector("[aria-pressed=true]"); if (on) r.scrollLeft = on.offsetLeft - r.offsetLeft - 60 }); edges() });
+// The Android app: the map fills the screen, and buttons and windows keep clear of the camera. The app calls this when the room changes. Its first versions could not
+const whole = !!offline.app?.top; function cameraRoom(top, left = 0, right = 0) { for (const [k, px] of Object.entries({ up: top, lt: left, rt: right })) document.documentElement.style.setProperty("--" + k, px + "px"); globalThis.above = top; lift() }
+if (whole) { document.body.classList.add("whole"); cameraRoom(offline.app.top(), offline.app.left(), offline.app.right()); offline.app.full(true) }
 // Full screen, on phones: only the map. The app hides the bars of the phone too, browsers do where they can
 const bare = on => {
   document.body.classList.toggle("bare", on); $("bare").setAttribute("aria-pressed", on); $("bare").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); $("bare").title = on ? "Leave full screen" : "Full screen"; menu(false);
-  if (offline.app?.full) offline.app.full(on); else if (on) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => { }); else if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+  if (whole) return; if (offline.app?.full) offline.app.full(on); else if (on) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => { }); else if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
 };
 $("bare").onclick = () => bare(!document.body.classList.contains("bare")); document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("bare")) bare(false) });
 let me = null;
