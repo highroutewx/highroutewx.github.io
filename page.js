@@ -362,7 +362,7 @@ $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $(
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
 const menu = open => { $("menu").hidden = !open; $("more").setAttribute("aria-expanded", open) }; $("more").onclick = () => menu($("menu").hidden); map.on("mousedown touchstart", () => menu(false));
 let me = null;
-$("where").onclick = () => map.locate({ setView: true, maxZoom: 10, timeout: 15000 });
+$("where").onclick = () => { trouble("place", "Finding your location…"); map.locate({ setView: true, maxZoom: Math.max(10, map.getZoom()), enableHighAccuracy: true, maximumAge: 30000, timeout: 40000 }) };   // by GPS, as there may be no signal for anything else
 map.on("locationfound", e => { trouble("place"); me?.remove(); me = L.circleMarker(e.latlng, { radius: 7, color: "#fff", weight: 2, fillColor: "#3fdc97", fillOpacity: 1, interactive: false }).addTo(map) });
 map.on("locationerror", () => { trouble("place", "Your location is not available."); setTimeout(() => trouble("place"), 6000) });
 
@@ -372,5 +372,5 @@ choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey
 // New data, only while someone is looking
 let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
-document.addEventListener("connection", () => { if (!offline.off()) fresh() });
+document.addEventListener("connection", () => { if (offline.off()) return; fresh(); setTimeout(() => { if (troubles.size) fresh() }, 8000) });   // the first tries may come too early
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > 2 * MINUTE) fresh(); if (document.hidden) stop() });

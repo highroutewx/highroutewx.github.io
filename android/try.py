@@ -53,7 +53,7 @@ check("Back closes a window", page("document.getElementById('about').open") is F
 # Where am I: Android asks once, then the map goes there
 adb("emu", "geo", "fix", "-105.7770", "39.7980"); page("document.getElementById('where').click()", True); time.sleep(4); look("place")
 check("Android asks for the location", tap("While using the app") or tap("Only this time"), front())
-for _ in range(6): adb("emu", "geo", "fix", "-105.7770", "39.7980"); time.sleep(2)
+for _ in range(12): adb("emu", "geo", "fix", "-105.7770", "39.7980"); time.sleep(2)
 there = "Math.abs(map.getCenter().lng+105.777)<.05"
 if page(there) is not True: page("document.getElementById('where').click()", True); [(adb("emu", "geo", "fix", "-105.7771", "39.7981"), time.sleep(2)) for _ in range(6)]
 check("the map shows where I am", page(there) is True, str(page("JSON.stringify([map.getCenter(),document.getElementById('say').textContent])"))); look("here")
@@ -86,6 +86,7 @@ check("the route opens there too", page(OPEN) is True and until(READY, 40)); tim
 said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
 check("nothing of the route is missing", "could not be" not in page("document.getElementById('trip').textContent"), page("document.getElementById('trip').textContent")[:600])
 check("the same hazards as with a connection", json.loads(gone)[1:] == json.loads(online)[1:], f"{online} {gone}")
+check("with its contour lines", until("(()=>{const l=Object.values(map._layers).find(l=>l.getMaplibreMap);return !!l&&l.getMaplibreMap().queryRenderedFeatures({layers:['contour']}).length>5})()", 30))
 check("the kept map is drawn", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 1)
 got = page("""(async()=>{const work=`onmessage=async e=>postMessage(await Promise.all(e.data.map(u=>fetch(u).then(async r=>[r.status,(await r.arrayBuffer()).byteLength],()=>'fails'))))`,at=(z,x,y)=>`${z}/${x}/${y}`;
   const t=(z)=>{const n=2**z,r=39.798*Math.PI/180;return at(z,Math.floor((-105.777+180)/360*n),Math.floor((1-Math.asinh(Math.tan(r))/Math.PI)/2*n))};

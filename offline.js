@@ -55,10 +55,12 @@ globalThis.offline = (() => {
     const area = points(rings, .06); id = id.toLowerCase();
     return [{ name: "map-roads-" + id, version, most: 50e6, files: roads(version, fit(area, 5, 11, MOST)) }, { name: "map-terrain-" + id, version: "1", most: 100e6, files: heights(fit(area, 5, 10, 1000)) }];
   }
+  // With the eight squares around each: contour lines are worked out from them too
+  const wider = list => [...new Set(list.flatMap(s => { const [z, x, y] = s.split("/").map(Number), n = 2 ** z; return [-1, 0, 1].flatMap(a => [-1, 0, 1].map(b => [z, x + a, y + b])).filter(([, a, b]) => a >= 0 && b >= 0 && a < n && b < n).map(t => t.join("/")) }))];
   // Around a route, with trails: closer to it in more detail. list: its places [lat, lon], close together
   function strip(id, version, list) {
     const first = (most, tries) => { let l; for (const t of tries) if ((l = [...new Set(t.flatMap(([a, b, km]) => deep(around(list, km), a, b)))]).length <= most) return l; return l.slice(0, most) };
-    const near = first(MOST, [2.5, 1.5, .8].map(km => [[5, 10, 20], [11, 12, 6], [13, 14, km]])), high = first(1000, [[[5, 9, 20], [10, 11, 8], [12, 12, 4]], [[5, 9, 20], [10, 11, 4]]]);
+    const near = first(MOST, [2.5, 1.5, .8].map(km => [[5, 10, 20], [11, 12, 6], [13, 14, km]])), high = [[12, 3], [12, 1], [11, 4], [10, 4]].map(([z, km]) => wider(deep(around(list, km), 5, z))).find((l, i) => l.length <= 1000 || i === 3).slice(0, 1000);
     return [{ name: "map-roads-r-" + id, version, most: 50e6, files: roads(version, near) }, { name: "map-terrain-r-" + id, version: "1", most: 200e6, files: heights(high) }];
   }
   // One place for every so many km of a route
