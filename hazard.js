@@ -31,12 +31,14 @@ globalThis.hazard = (() => {
     return { ...base, days: [today, day("tomorrow")], problems, detail: true };
   }
   const dayOf = (b, t) => t < b.until ? (t >= b.from - 12 * HOUR ? 0 : null) : t < b.until + 24 * HOUR && b.days[1] ? 1 : null;
-  /** Whether steep slopes ([{ aspect: 0 to 7, h: meters, wooded: all of it in the trees }]) are ones the forecast warns of at a time: { level, names of the problems, day }, level 0 if not, or null without a forecast for then */
+  /** The largest avalanche a forecast expects, for slopes that no problem names: the largest of its problems, or without any size 3, and the danger level where that is more */
+  const largest = (b, level) => { const all = b.problems.flatMap(p => p.size); return all.length ? Math.max(...all) : Math.max(3, level) };
+  /** Whether steep slopes ([{ aspect: 0 to 7, h: meters, wooded: all of it in the trees, size: the smallest avalanche from there that gets here }]) are ones the forecast warns of at a time, with avalanches as large as it expects: { level, names of the problems, day }, level 0 if not, or null without a forecast for then */
   function meets(b, steep, t) {
     const day = b && dayOf(b, t); if (day === null || day === undefined || !b) return null; const danger = b.days[day], found = new Set(); let level = 0;
     for (const s of steep) {
       const feet = s.h * 3.28084, bands = b.edges ? [0, 1, 2].filter(k => (k === 0 || feet >= b.edges[k - 1] - 100) && (k === 2 || feet < b.edges[k] + 100)) : s.wooded && b.names.every(n => /tree/i.test(n)) ? [0, 1] : [0, 1, 2];   // within 100 feet of where two bands meet both count. Bands by tree line: a slope in the trees is not above it, an open one may be anywhere
-      for (const k of bands) { if (danger[k] < 2) continue; const named = day === 0 ? b.problems.filter(p => p.where.has(`${ASPECTS[s.aspect]} ${BANDS[k]}`)) : []; if (day === 0 && b.problems.some(p => p.where.size) && !named.length) continue; level = Math.max(level, danger[k]); named.forEach(p => found.add(p.name)) }
+      for (const k of bands) { if (danger[k] < 2) continue; const named = day === 0 ? b.problems.filter(p => p.where.has(`${ASPECTS[s.aspect]} ${BANDS[k]}`)) : []; if (day === 0 && b.problems.some(p => p.where.size) && !named.length) continue; const sizes = named.flatMap(p => p.size); if (s.size > (sizes.length ? Math.max(...sizes) : largest(b, danger[k]))) continue; level = Math.max(level, danger[k]); named.forEach(p => found.add(p.name)) }
     }
     return { level, names: [...found], day };
   }
@@ -66,18 +68,16 @@ globalThis.hazard = (() => {
   const loaded = (f, more = 0) => { const here = f.snow ?? null, enough = v => v + more >= NEED; return here !== null && enough(here) ? f.steep : f.steep.filter(s => s.snow === undefined || s.snow === null || enough(s.snow)) };
 
   // ---- The terrain at each sample. get(x, y): height at a whole cell of the terrain data, or null; spots: the samples in cells; cell: meters in one there
-  const DIRS = Array.from({ length: 16 }, (_, i) => [Math.sin(i * 22.5 * RAD), -Math.cos(i * 22.5 * RAD), i * 22.5]);
-  const STEEP = Math.tan(30 * RAD), CLIFF = Math.tan(62 * RAD), REACH = Math.tan(22 * RAD), FAR = 900;
+  const DIRS = Array.from({ length: 16 }, (_, i) => [Math.sin(i * 22.5 * RAD), -Math.cos(i * 22.5 * RAD)]);
+  const STEEP = Math.tan(30 * RAD), CLIFF = Math.tan(62 * RAD), FAR = 250;
   function slope(get, x, y, cell) { const a = get(x - 1, y), b = get(x + 1, y), c = get(x, y - 1), d = get(x, y + 1); if (a === null || b === null || c === null || d === null) return null; const ex = (b - a) / 2 / cell, ey = (d - c) / 2 / cell; return { tan: Math.hypot(ex, ey), faces: (Math.atan2(-ex, ey) / RAD + 360) % 360 } }
   function ground(get, sx, sy, cell, wooded = () => false, snow = () => null) {   // snow(x, y): its depth there in inches, or null
     const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z, px, py, on = false) => { const deep = snow(px, py); const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); const had = steep.get(k); if (!had) steep.set(k, { aspect, h: z, wooded: wooded(px, py), snow: deep, on }); else { if (had.wooded && !wooded(px, py)) had.wooded = false; if (on) had.on = true; had.snow = had.snow === null || deep === null ? null : Math.max(had.snow, deep) } };
     let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j), x + i, y + j, true) } }
     const pace = Math.max(cell, 18), around = DIRS.map(() => ({})), near = (v, m) => Math.abs(v - m) <= pace / 2;
-    DIRS.forEach(([dx, dy, way], n) => {   // looking out to 900 m: slopes that could release and run down to here, without a rise in between
-      let high = -Infinity; for (let d = pace; d <= FAR; d += pace) {
-        const cx = Math.round(x + dx * d / cell), cy = Math.round(y + dy * d / cell), z = get(cx, cy); if (z === null) break; const up = (z - h) / d; if (near(d, 250)) around[n].wide ??= z - h; if (near(d, 130)) around[n].close ??= z - h;
-        if (up >= REACH && up >= high - 15 / d) { const s = slope(get, cx, cy, cell); if (s && s.tan >= STEEP && s.tan < CLIFF && Math.abs((s.faces - way + 540) % 360) <= 75) note(s.faces, z, cx, cy) }   // it faces this way: the direction it looks is opposite to the one looked in
-        high = Math.max(high, up);
+    DIRS.forEach(([dx, dy], n) => {   // how the ground lies around it. Slopes that could run down to here from farther up: see runout.js
+      for (let d = pace; d <= FAR + pace / 2; d += pace) {
+        const cx = Math.round(x + dx * d / cell), cy = Math.round(y + dy * d / cell), z = get(cx, cy); if (z === null) break; if (near(d, 250)) around[n].wide ??= z - h; if (near(d, 130)) around[n].close ??= z - h;
       }
     });
     let ridge = false, canyon = false; for (let n = 0; n < 8; n++) { const a = around[n], b = around[n + 8]; if (a.wide <= -45 && b.wide <= -45) ridge = true; if (a.close >= 45 && b.close >= 45) canyon = true }
@@ -88,7 +88,8 @@ globalThis.hazard = (() => {
 // Each kind: its name, color, and sign in a box of 16 (drawn as a line where it says so), with a white part
   const KINDS = {
     avalanche: ["Avalanche", "#ff5d52", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],
-    storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
+    possible: ["Avalanches could reach", "#ffc414", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],   // in yellow: in reach, but not of what the forecast warns of
+    storm: ["Lightning", "#fbf7a8", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
     crossing: ["Stream crossing", "#35d6d0", "M8 .8v3.4M8 11.8v3.4M1.5 6.6q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0M1.5 10.2q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
@@ -114,14 +115,15 @@ globalThis.hazard = (() => {
     const heaps = new Map(), fresh = (d, t) => { const p = place(d); if (!heaps.has(p)) heaps.set(p, piles(p.hours, stake(p.d))); const h = heaps.get(p); return h[Math.max(0, Math.min(h.length - 1, Math.floor((t - p.hours[0].t) / HOUR)))] }, place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
     const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
     const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
-      let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = 0; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
+      const other = open.get({ avalanche: "possible", possible: "avalanche" }[kind]); let p = open.get(kind), before = 0; if (other && (!p || other.to > p.to)) { if (list[i].d - list[other.b].d <= 300) before = list[i].d - list[other.b].d; p = null }   // red and yellow take turns, without a gap
+      if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = before; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
       if (!p) { p = { kind, level, from: t, to: t, a: i, b: i, why: new Set(), meters, ...more }; open.set(kind, p); out.push(p) }
       p.level = Math.max(p.level, level); p.to = t; p.meters += i === p.b ? 0 : list[i].d - list[p.b].d; p.b = i; whys.forEach(w => p.why.add(w));
     };
     for (const [i, t] of moments) {
       const f = facts[i]; if (!f) continue;
       const steep = f.steep.length ? loaded(f, fresh(list[i].d, t)) : [];
-      if (steep.length) { const where = steep.some(s => s.on ?? f.on) ? "on a steep slope" : "below steep slopes", sure = steep.some(s => (s.snow ?? f.snow ?? null) !== null), b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, steep, t); if (m === null) { if (sure || snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }) }
+      if (steep.length) { const where = steep.some(s => s.on ?? f.on) ? "on a steep slope" : "below steep slopes", sure = steep.some(s => (s.snow ?? f.snow ?? null) !== null), b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, steep, t); if (m === null) { if (sure || snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }); else if (sure || snowy(t)) { put("possible", 0, i, t, [where]); const p = open.get("possible"), s = Math.min(...steep.map(q => q.size ?? 1)); p.size = Math.min(p.size ?? 5, s) } }
       const w = weather(all, list[i].d, t); if (!w) continue; const like = w.temp === null ? 60 : feels(w.temp, w.wind, w.humid), hot = like >= HEAT[1] ? 2 : like >= HEAT[0] ? 1 : 0, icy = like <= COLD[1] ? 2 : like <= COLD[0] ? 1 : 0;
       if (hot || icy) { put(hot ? "heat" : "cold", hot || icy, i, t, []); const p = open.get(hot ? "heat" : "cold"); p.peak = hot ? Math.max(p.peak ?? like, like) : Math.min(p.peak ?? like, like) }
       if (Math.round(w.aqi) >= air.BAD[0]) { put("air", w.aqi >= air.BAD[1] - .5 ? 2 : 1, i, t, []); const p = open.get("air"); p.aqi = Math.max(p.aqi ?? 0, Math.round(w.aqi)) }

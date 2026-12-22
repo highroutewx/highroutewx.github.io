@@ -181,7 +181,7 @@ later.push(async () => {
 });
 
 // ---- Hazards: avalanche zones and forecasts, terrain with known slopes, and periods of danger
-(0, eval)(fs.readFileSync(path.join(__dirname, "../hazard.js"), "utf8"));
+(0, eval)(fs.readFileSync(path.join(__dirname, "../hazard.js"), "utf8")); const runout = (0, eval)(fs.readFileSync(path.join(__dirname, "../runout.js"), "utf8") + ";runout");
 {
   const Z = hazard, T = Date.UTC(2026, 11, 22, 12), H = 36e5, square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
   const geo = { features: [{ id: 7, properties: { name: "East", center: "A Center", center_id: "AC", danger_level: 3, start_date: "2026-12-22T02:00:00", end_date: "2026-12-23T02:00:00", link: "javascript:alert(1)", travel_advice: "x" }, geometry: { type: "MultiPolygon", coordinates: [[square(-121, 47, 1), square(-120.6, 47.4, .2)]] } }, { id: 8, properties: { name: "West", center_id: "AC", danger_level: -1 }, geometry: { type: "Polygon", coordinates: [square(-123, 47, 1)] } }] };
@@ -197,7 +197,7 @@ later.push(async () => {
   same([at(N, 5450 / 3.28084), at(N, 5350 / 3.28084)].map(m => m[0]), [3, 0]); same(Z.meets(b, [{ aspect: N, h: mid, wooded: true }], T).level, 0);   // bands without heights: the highest that fits
   // A 35 degree slope that faces east and ends on a flat at x = 100, cells of 15 m
   const rise = Math.tan(35 * Math.PI / 180) * 15, east = x => x < 100 && x > 60 ? (100 - x) * rise : x <= 60 ? 40 * rise : 0, g = x => Z.ground(east, x, 50, 15), aspects = q => [...new Set(q.steep.map(s => s.aspect))];
-  same([g(80).on, aspects(g(80)), g(110).on, aspects(g(110)).includes(E), g(180).steep.length, g(40).steep.length], [true, [E], false, true, 0, 0]);   // on it, below it, far out on the flat, above it
+  same([g(80).on, aspects(g(80)), g(110).on, g(110).steep.length, g(180).steep.length, g(40).steep.length], [true, [E], false, 0, 0, 0]);   // on it, below it, far out on the flat, above it
   const gentle = Z.ground(x => -x * Math.tan(20 * Math.PI / 180) * 15, 5, 5, 15); same([gentle.on, gentle.steep.length, gentle.ridge], [false, 0, false]);
   const crest = Z.ground(x => -Math.abs(x) * 6, 0, 0, 15), gorge = Z.ground(x => Math.abs(x) * 12, 0, 0, 15); same([crest.ridge, crest.canyon, gorge.ridge, gorge.canyon], [true, false, false, true]); same(Z.ground(() => null, 0, 0, 15), null);
   // An hour's walk of 5 km: storm in the open, none among trees, rain at a stream, snow and wind on a ridge
@@ -212,7 +212,7 @@ later.push(async () => {
     { const hs = [1, 2, 3, 4].map(i => ({ t: i * H, snow: i > 2 ? 2.54 : 0, temp: 20 })), r = o => [o.each.map(v => +v.toFixed(2)), +o.before.toFixed(2)]; same([r(Z.matched(hs, null)), r(Z.matched(hs, [[0, 0], [4 * H, 6]])), r(Z.matched(hs, [[-4 * H, 0], [4 * H, 8]])), r(Z.matched(hs, [[0, 0], [2 * H, 3], [4 * H, 3]])), r(Z.matched(hs, [[0, 0], [3 * H, 4]]))], [[[0, 0, 1, 1], 0], [[0, 0, 3, 3], 0], [[0, 0, 2, 2], 4], [[1.5, 1.5, 0, 0], 0], [[0, 0, 4, 1], 0]]); same(Z.piles(hs, [[0, 0], [4 * H, 6]]), [0, 0, 3, 6]);   // the amount of one forecast at the times of the other
       const soon = [[T - 2 * H, 0], [T + 6 * H, 32]], with_ = s => Z.periods(list, plan, sky({ temp: 20 }), facts.map(f => ({ ...f, snow: 1, steep: f.steep.map(q => ({ ...q, snow: 1 })) })), [null], () => false, trip.weather, () => s).filter(r => r.kind === "unknown").length; same([with_(null), with_(soon), with_([[T - 2 * H, 0], [T + 6 * H, 8]])], [0, 1, 0]) }
     const h = (snow, temp) => ({ snow, temp }); same(Z.piles([h(2.54, 30), h(2.54, 30), h(0, 58), h(0, 200)]).map(v => +v.toFixed(2)), [1, 2, 1.7, 0]);
-    const patch = Z.ground(east, 110, 50, 15, undefined, x => x < 90 ? 20 : 2); same([patch.snow, Math.max(...patch.steep.map(s => s.snow)), patch.on, patch.steep.some(s => s.on)], [2, 20, false, false]); same([Z.charted(40, -105), Z.charted(61, -149)], [true, false]); same(Z.modelDepth({ hourly: { time: [0, 3600, 7200], snow_depth: [1, .5, 2] } }, 4e6), 19.685) }
+    const patch = Z.ground(east, 90, 50, 15, undefined, x => x < 90 ? 20 : 2); same([patch.snow, Math.max(...patch.steep.map(s => s.snow)), patch.on, patch.steep.every(s => s.on)], [2, 20, true, true]); same([Z.charted(40, -105), Z.charted(61, -149)], [true, false]); same(Z.modelDepth({ hourly: { time: [0, 3600, 7200], snow_depth: [1, .5, 2] } }, 4e6), 19.685) }
   same(run({}, [null]), [["unknown", 0, 70, 79]]); same(run({}, [null], () => false), []);
   same(run({ storm: 20 }), [["storm", 1, 0, 19], ["avalanche", 3, 70, 79], ["storm", 1, 90, 100]]); same(run({ storm: 60 })[0], ["storm", 2, 0, 19]); same(run({ storm: null }), run({}));
   same([[0, 15, 50], [-10, 30, 50], [40, 1, 50], [95, 0, 50], [100, 0, 10], [70, 5, 90]].map(([f, mph, humid]) => Math.round(Z.feels(f, mph / 1.15078, humid))), [-19, -39, 40, 105, 94, 70]);   // as in the tables of the National Weather Service
@@ -252,6 +252,29 @@ later.push(async () => {
 }
 
 // ---- Snapping by the tap: a leg follows the trail only when both ends are near it
+// ---- Run-out: how far avalanches of each size get
+{
+  const R = runout, T = a => Math.tan(a * Math.PI / 180), C = 15, ramp = T(35) * C, foot = 100, east = (x, y) => x < foot && x > 60 ? (foot - x) * ramp : x <= 60 ? 40 * ramp : 0, at = (get, spots, more = {}) => R.reach({ get, spots, cell: () => C, ...more });
+  same([1, 2, 2.5, 3, 5, 9].map(R.angleOf), [32, 28, 26, 24, 18, 18]); same([40, 27, 24, 18, 10].map(a => R.sizeFor(T(a))), [1, 2.5, 3, 5, 5]);
+  const H = 40 * ramp, out = s => foot + (H / T(R.angleOf(s)) / C - 40), spots = [80, out(2) - 3, out(3) - 3, out(4) - 3, out(5) + 4, 30].map(x => [x, 200]);
+  later.push(async () => {
+    const r = await at(east, spots), least = r.map(q => q.length ? Math.min(...q.map(s => s.size)) : null); same([least[0], least[4], least[5]], [1, null, null]); assert(least[1] <= 2.5 && least[2] > least[1] && least[2] <= 3.5 && least[3] > least[2] && least[3] <= 4.5, String(least));   // farther out only larger ones; none beyond the largest, none above the slope
+    assert(r[2].every(s => s.aspect === 2 && !s.on && s.h > 0));
+    // A ridge as high as the slope keeps it back, a gully leads it around a bend
+    same((await at((x, y) => x > 105 ? Math.max(0, 40 * ramp - Math.abs(x - 112) * ramp * .8) : east(x, y), [[140, 200]]))[0].filter(s => s.aspect === 2), []);
+    // Leaving out what cannot get to the route any more changes nothing there
+    const w = 160, h = Float32Array.from({ length: w * w }, (_, i) => { const x = i % w, y = i / w | 0; return Math.max(0, 90 - x) * 9 + Math.sin(y / 7) * 25 + Math.cos(x / 9 + y / 5) * 12 }), g = { h, w, n: w, cell: C }, cells = [80 * w + 120, 95 * w + 125], faces = R.starts(g), run = need => { const f = R.flows(g, need), best = [0, 0]; for (let i = 0; i < w * w; i += 7) if (faces[i] >= 0 && (!need || h[i] >= need[i])) f.run(i, T(18), (j, t) => { const k = cells.indexOf(j); if (k >= 0) best[k] = Math.max(best[k], t) }); return best.map(t => t && R.sizeFor(t)) }; const whole = run(); assert(whole[0] > 0); same(run(R.needs(g, cells, T(18))), whole);
+    const [snowy] = await at(east, [spots[1]], { snow: () => 12, wooded: () => true }); assert(snowy.length && snowy.every(s => s.snow === 12 && s.wooded)); same(await at(() => null, [[0, 0]]), [[]]);
+  });
+}
+// The forecast's size decides between red and yellow
+{
+  const steep = size => [{ aspect: 0, h: 1800, size }], day = { from: 0, until: 864e5, names: [], edges: [4500, 5500], days: [[1, 2, 3], [1, 2, 4]], detail: true, by: "", problems: [{ name: "Wind Slab", size: [1, 2], where: new Set(["north upper"]) }, { name: "Persistent Slab", size: [2, 3.5], where: new Set(["east upper"]) }] }, level = (s, t = 1, b = day) => hazard.meets(b, steep(s), t).level;
+  same([level(2), level(2.5), level(3.5, 9e7), level(4, 9e7)], [3, 0, 4, 0]); const plain = { ...day, problems: [], detail: false }; same([level(3, 1, plain), level(3.5, 1, plain), level(4, 9e7, plain), level(undefined)], [3, 0, 4, 3]);
+  const list = Array.from({ length: 30 }, (_, i) => ({ d: i * 50, lat: 47, lon: -120, h: 1800 })), arrive = list.map((_, i) => 36e5 + i * 36e3), hours = Array.from({ length: 5 }, (_, i) => ({ t: i * 36e5, temp: 30, wind: 5, gust: 5, from: 0, code: 3, water: 0, snow: 0, kind: 0, storm: 0 }));
+  const facts = list.map((_, i) => ({ steep: i < 5 || i > 24 ? [] : [{ aspect: 0, h: 1800, on: false, snow: 40, size: i > 9 && i < 15 ? 2 : 4 }], on: false, ridge: false, canyon: false, open: 0, water: false, zone: 0, snow: 40 }));
+  same(hazard.periods(list, { arrive, leave: arrive, start: arrive[0], end: arrive.at(-1) }, [{ d: 0, hours }], facts, [day], () => true, trip.weather).map(r => [r.kind, r.a, r.b, r.meters, r.size]), [["possible", 5, 9, 200, 4], ["avalanche", 10, 14, 250, undefined], ["possible", 15, 24, 500, 4]]);
+}
 (async () => {
   for (const test of later) await test();
   const S = trails.SIDE, X = 3400, Y = 6200, ox = X * S, oy = Y * S, unitM = trails.length([[ox, oy + 2000], [ox + 1, oy + 2000]]), load = async (x, y) => x === X && y === Y ? [{ kind: "path", slow: 1, level: 0, points: [ox + 100, oy + 2000, ox + 2000, oy + 2000, ox + 2000, oy + 500, ox + 4000, oy + 500] }] : [], p = (x, y) => trails.place([ox + x, oy + y]), off = m => m / unitM;
