@@ -69,6 +69,10 @@
 
   // Lightning: how many strikes, from 1 (few) to 16, and where to put the bolts: the strongest point of each patch, not too close together
   const STRIKES = nearest(["#ffffcc", "#ffec78", "#ffff00", "#ffd600", "#ffa400", "#ff7800", "#ff4500", "#ff0000", "#bc0025", "#cc0066", "#ff00ff", "#800080", "#4000c0", "#0000ff", "#00c7ff", "#00a264"].map((c, i) => [rgb(c), i + 1]));
+  // How close a view is: 0 up to zoom 7, 1 from zoom 11
+  const near = ({ box, size }) => Math.min(1, Math.max(0, (Math.log2(156543.034 * size[0] / (box[2] - box[0])) - 7) / 4));
+  // Room for one bolt: more of it close up, and never less than two of the squares of 2.5 km that strikes are counted in
+  const apart = v => Math.max(30 + 54 * near(v), 5000 * Math.cosh((v.box[1] + v.box[3]) / 2 / 6378137) * v.size[0] / (v.box[2] - v.box[0]));
   function bolts(data, w, h, apart = 30) {
     const spots = new Map();
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = (y * w + x) * 4; if (!data[p + 3]) continue; const n = STRIKES(data[p], data[p + 1], data[p + 2])[1], key = Math.floor(y / apart) * 1e4 + Math.floor(x / apart), had = spots.get(key); if (!had || n > had.n) spots.set(key, { n, x, y, many: 1, sx: x, sy: y }); else if (n === had.n) { had.many++; had.sx += x; had.sy += y } }
@@ -278,5 +282,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, near, apart, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

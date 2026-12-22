@@ -39,7 +39,8 @@ same([...W.shade(px("#0000e1", "#ffc107"), null, 2, 1, 2, 1, false)], [...W.SHAD
   same([...W.shade(px("#00cc00", "#7fe0ec", "#00cc00"), px("#ff0000", "#ff0000", "#ff0000"), 3, 1, 3, 1, false, px("#00ff66", "#00ff66", null))], [...W.SHADES.rain[2], 255, ...W.SHADES.snow[10], 255, ...W.SHADES.rain[0], 255].map(Math.round));   // rain by the rain rate, snow by the snow rate
   assert(W.shade(px(null, null), null, 2, 1, 9, 9).every(v => v === 0)); assert(W.shade(null, px("#ff0000"), 1, 1, 2, 2)[0] === 255);
   same(W.squares({ box: [0, 0, 100000, 50000], size: [900, 700] }), [100, 50]); same(W.squares({ box: [0, 0, 9e6, 5e6], size: [900, 700] }), [900, 700]);
-  const field = new Uint8ClampedArray(100 * 100 * 4); field.set([255, 255, 204, 255], (10 * 100 + 10) * 4); field.set([255, 0, 255, 255], (80 * 100 + 80) * 4); same(W.bolts(field, 100, 100).map(b => [b.n, b.x, b.y]), [[11, 80, 80], [1, 10, 10]]); }
+  const field = new Uint8ClampedArray(100 * 100 * 4); field.set([255, 255, 204, 255], (10 * 100 + 10) * 4); field.set([255, 0, 255, 255], (80 * 100 + 80) * 4); same(W.bolts(field, 100, 100).map(b => [b.n, b.x, b.y]), [[11, 80, 80], [1, 10, 10]]);
+  const seen = zoom => { const half = 156543.034 / 2 ** zoom * 200; return { box: [-half, -half, half, half], size: [400, 400] } }; same([5, 7, 9, 11, 13].map(z => +W.near(seen(z)).toFixed(2)), [0, 0, .5, 1, 1]); same([7, 9, 11, 13].map(z => Math.round(W.apart(seen(z)))), [30, 57, 84, 262]) }
 for (const k of ["rain", "mix", "snow", "freezing"]) assert(new Set(W.SHADES[k].map(String)).size === 14);
 // Recent rain, snow and hail
 same(W.readTimes('<Dimension name="time">2026-12-20T12:00:00Z/2026-12-21T12:00:00Z/PT24H</Dimension>').length, 2);

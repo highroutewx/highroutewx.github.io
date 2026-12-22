@@ -40,17 +40,18 @@ async function numbers(kind, t, v, cells) {
   if (!blends.some(b => b.all)) try { other = await canadian(kind, t, v, cells, h) } catch { failed = true }
   const values = FC.join(kind, blends, other, cells.cols * cells.rows); return { values, failed, h, none: !blends.length && !other };
 }
-// Short streaks that follow the wind: thin and faint behind, with a head where the air goes. Longer and brighter with more wind
-function arrows(x, cells, [speed, from], size) {
-  const gap = innerWidth < 500 ? 38 : 46, at = (px, py) => { const i = Math.min(cells.rows - 1, Math.max(0, Math.floor(py / size[1] * cells.rows))) * cells.cols + Math.min(cells.cols - 1, Math.max(0, Math.floor(px / size[0] * cells.cols))), a = (from[i] + 180) * Math.PI / 180; return { mph: speed[i] * 1.15078, dx: Math.sin(a), dy: -Math.cos(a) } };
+// Short streaks that follow the wind: thin and faint behind, with a head where the air goes. Longer and brighter with more wind.
+// Close up, where neighbors say the same, they are larger and farther apart: near is 0 up to zoom 7 and 1 from zoom 11
+function arrows(x, cells, [speed, from], size, near) {
+  const big = 1 + near * .6, gap = (innerWidth < 500 ? 38 : 46) * (1 + near * 1.1), at = (px, py) => { const i = Math.min(cells.rows - 1, Math.max(0, Math.floor(py / size[1] * cells.rows))) * cells.cols + Math.min(cells.cols - 1, Math.max(0, Math.floor(px / size[0] * cells.cols))), a = (from[i] + 180) * Math.PI / 180; return { mph: speed[i] * 1.15078, dx: Math.sin(a), dy: -Math.cos(a) } };
   const list = []; for (let row = 0, py = gap / 2; py < size[1] + gap; py += gap * .82, row++) for (let px = row % 2 ? gap : gap / 2; px < size[0] + gap; px += gap) {
-    const mid = at(px, py); if (!(mid.mph >= 2.5) || mid.dx !== mid.dx) continue; const long = Math.min(gap * .95, 13 + mid.mph * .75), n = 6, back = [], on = []; let ok = true;
+    const mid = at(px, py); if (!(mid.mph >= 2.5) || mid.dx !== mid.dx) continue; const long = Math.min(gap * .95, (13 + mid.mph * .75) * big), n = 6, back = [], on = []; let ok = true;
     for (const [out, way] of [[back, -1], [on, 1]]) { let qx = px, qy = py; for (let k = 0; k < n; k++) { const q = at(qx, qy); if (q.dx !== q.dx) { ok = false; break } qx += way * q.dx * long / 2 / n; qy += way * q.dy * long / 2 / n; out.push([qx, qy]) } } if (!ok) continue;
     list.push({ line: [...back.reverse(), [px, py], ...on], mph: mid.mph });
   }
   x.lineCap = "round"; for (const [color, more] of [["4,19,12", 2.2], ["255,255,255", 0]]) for (const { line, mph } of list) {
-    const strong = Math.min(1, .62 + mph / 80), wide = 1.1 + Math.min(1.3, mph / 32), m = line.length - 1; for (let k = 0; k < m; k++) { const f = (k + 1) / m; x.beginPath(); x.moveTo(...line[k]); x.lineTo(...line[k + 1]); x.strokeStyle = `rgba(${color},${(more ? .5 : strong) * f * f})`; x.lineWidth = wide * (.35 + .65 * f) + more; x.stroke() }
-    const [ax, ay] = line[m - 1], [bx, by] = line[m], r = 3.1 + Math.min(2.6, mph / 14) + more / 2; x.save(); x.translate(bx, by); x.rotate(Math.atan2(by - ay, bx - ax)); x.beginPath(); x.moveTo(r * 1.25, 0); x.lineTo(-r * .85, -r * .86); x.lineTo(-r * .4, 0); x.lineTo(-r * .85, r * .86); x.closePath(); x.fillStyle = `rgba(${color},${more ? .6 : strong})`; x.fill(); x.restore();
+    const strong = Math.min(1, .62 + mph / 80), wide = (1.1 + Math.min(1.3, mph / 32)) * big, m = line.length - 1; for (let k = 0; k < m; k++) { const f = (k + 1) / m; x.beginPath(); x.moveTo(...line[k]); x.lineTo(...line[k + 1]); x.strokeStyle = `rgba(${color},${(more ? .5 : strong) * f * f})`; x.lineWidth = wide * (.35 + .65 * f) + more; x.stroke() }
+    const [ax, ay] = line[m - 1], [bx, by] = line[m], r = (3.1 + Math.min(2.6, mph / 14)) * big + more / 2; x.save(); x.translate(bx, by); x.rotate(Math.atan2(by - ay, bx - ax)); x.beginPath(); x.moveTo(r * 1.25, 0); x.lineTo(-r * .85, -r * .86); x.lineTo(-r * .4, 0); x.lineTo(-r * .85, r * .86); x.closePath(); x.fillStyle = `rgba(${color},${more ? .6 : strong})`; x.fill(); x.restore();
   }
 }
 const url = c => new Promise(r => c.toBlob(b => r(URL.createObjectURL(b)))), canvas = (width, height) => Object.assign(document.createElement("canvas"), { width, height });
@@ -59,7 +60,7 @@ function frame(kind, t, v) {   // kept for the view, so that going back and play
   const made = (async () => {
     const cells = FC.cellsOf(v, CELL), got = await numbers(kind, t, v, cells), small = canvas(cells.cols, cells.rows), x = small.getContext("2d"), image = x.createImageData(cells.cols, cells.rows);
     FC.paint(kind, got.values, image.data, W.SHADES, got.h); x.putImageData(image, 0, 0); let over = null;
-    if (kind === "wind") { over = canvas(...v.size); arrows(over.getContext("2d"), cells, got.values, v.size) }
+    if (kind === "wind") { over = canvas(...v.size); arrows(over.getContext("2d"), cells, got.values, v.size, W.near(v)) }
     if (got.failed) drawn.delete(key); return { ...got, small, over };
   })(); made.catch(() => drawn.delete(key)); drawn.set(key, made); if (drawn.size > 40) drawn.delete(drawn.keys().next().value); return made;
 }

@@ -86,9 +86,9 @@ let struck = null;
 // Strikes as a glow with bolts on it: larger and whiter where there were more
 const BOLT = new Path2D("M3-12L-7 2h5l-3 10L7-3H1.5z"), lightColor = n => n < 3 ? "#ffe14d" : n < 6 ? "#fff07a" : n < 9 ? "#fffbd0" : "#fff";
 async function glow(v, url) {
-  const { c, x, image } = await pixels(url), w = c.width, h = c.height, list = W.bolts(image.data, w, h), soft = Object.assign(document.createElement("canvas"), { width: Math.ceil(w / 5), height: Math.ceil(h / 5) }), s = soft.getContext("2d");
+  const { c, x, image } = await pixels(url), w = c.width, h = c.height, list = W.bolts(image.data, w, h, W.apart(v)), soft = Object.assign(document.createElement("canvas"), { width: Math.ceil(w / 5), height: Math.ceil(h / 5) }), s = soft.getContext("2d");
   x.globalCompositeOperation = "source-in"; x.fillStyle = "#ffd83d"; x.fillRect(0, 0, w, h); s.imageSmoothingQuality = "high"; s.drawImage(c, 0, 0, soft.width, soft.height);
-  x.globalCompositeOperation = "source-over"; x.clearRect(0, 0, w, h); x.imageSmoothingQuality = "high"; x.globalAlpha = .5; x.drawImage(soft, 0, 0, w, h); x.globalAlpha = 1;
+  x.globalCompositeOperation = "source-over"; x.clearRect(0, 0, w, h); x.imageSmoothingQuality = "high"; x.globalAlpha = .5 - .26 * W.near(v); x.drawImage(soft, 0, 0, w, h); x.globalAlpha = 1;
   for (const b of list) { const big = .75 + Math.min(b.n, 12) / 14, r = 17 * big, g = x.createRadialGradient(b.x, b.y, 0, b.x, b.y, r); g.addColorStop(0, "#fff6c0cc"); g.addColorStop(1, "#ffd83d00"); x.fillStyle = g; x.fillRect(b.x - r, b.y - r, 2 * r, 2 * r); x.save(); x.translate(b.x, b.y); x.scale(big, big); x.lineJoin = "round"; x.lineWidth = 3.4; x.strokeStyle = "#1a1030"; x.stroke(BOLT); x.fillStyle = lightColor(b.n); x.fill(BOLT); x.restore() }
   return URL.createObjectURL(await new Promise(r => c.toBlob(r)));
 }
