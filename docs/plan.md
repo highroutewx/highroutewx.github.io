@@ -40,6 +40,7 @@ In either mode:
 - Forecast along the route: the traveler moves along the line and waits at each waypoint from arrival to departure. Pace from the terrain and a travel type (hike, ski and so on), scaled so each leg fits between one departure and the next arrival.
 - A detailed forecast of the trip as planned.
 - Shift the whole route's start time, moving every arrival and departure with it; edit each waypoint's times.
+- During a trip the forecast, graphs and hazards cover the rest of it, with a line at now. "I'm here" finds the traveler on the route (asking which pass, where the route goes by more than once) and moves the times ahead; a stay of 4 hours or more takes up the difference. The plan itself stays, and the position is kept on that device only.
 - Highlight periods of high hazard, in the plots and on the map:
   - Lightning: in very open terrain, on a ridge or summit, or above treeline, while lightning risk is elevated.
   - Blizzard: in that kind of terrain during significant wind combined with snowfall.

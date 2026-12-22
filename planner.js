@@ -139,11 +139,42 @@ async function work() {
   if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { land = null; ++turnLand; if (list) show(); const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = land = null }
   list = next; timing(); sky(); study(); shared.kept?.changed();
 }
-function timing() { if (!list) return show(); plan = P.schedule(list, stopsOf(), route.type, route.pace, route.start, route.recorded ? route.points.map(p => p.clock) : null); show() }
+function timing() { if (!list) return show(); planned = P.schedule(list, stopsOf(), route.type, route.pace, route.start, route.recorded ? route.points.map(p => p.clock) : null); const g = seen(); plan = g ? P.moved(list, planned, g.d, g.at) : planned; show() }
+
+// ---- On the way: where the traveler said to be ("I'm here"), kept on this device only and beside the route, whose own plan stays as it is
+const GOING = "highroute-going"; let planned = null, finding = false, marker = null;
+let been = (() => { try { return JSON.parse(localStorage.getItem(GOING)) ?? {} } catch { return {} } })();
+const seen = () => { const g = been[route.id]; return g && g.start === route.start && Math.abs(g.whole - list.at(-1).d) < 5 && g.at >= route.start && g.at <= Date.now() + MINUTE ? g : null };
+const underway = () => !!plan && plan.start < Date.now() && plan.end > Date.now(), over = () => !!plan && plan.end <= Date.now();
+function note(d) { if (d === null) delete been[route.id]; else been[route.id] = { start: route.start, whole: list.at(-1).d, d, at: Date.now() }; for (const id in been) if (Date.now() - been[id].at > 40 * 24 * HOUR) delete been[id]; try { localStorage.setItem(GOING, JSON.stringify(been)) } catch { } timing(); sky() }
+function imHere() {
+  if (finding || !list) return; const from = list, id = route.id, done = text => { finding = false; trouble("going", text); if (text) setTimeout(() => trouble("going"), 9000); show() }; finding = true; trouble("going"); show();
+  if (!navigator.geolocation) return done("Your location is not available.");
+  navigator.geolocation.getCurrentPosition(({ coords: c }) => {
+    if (id !== route.id || !list || list.length !== from.length) return done(""); if (c.accuracy > 1000) return done("Your location is not exact enough yet. Try again in a moment.");
+    let { least, all } = P.passes(list, [c.latitude, c.longitude]); if (least > Math.max(250, c.accuracy * 1.5)) return done(`You are ${far(least)} from the route. The times stay as they are.`);
+    // Where the route passes here more than once: what is behind for certain is left out, and the rest is asked
+    const g = seen(), ahead = g ? all.filter(q => q.d > g.d - 200) : all; if (ahead.length) all = ahead; done("");
+    if (all.length < 2) return note(all[0].d); const now = Date.now(), best = all.reduce((a, b) => Math.abs(P.timeAt(list, plan, b.d, now) - now) < Math.abs(P.timeAt(list, plan, a.d, now) - now) ? b : a);
+    if (all.length > 5) all = all.slice().sort((a, b) => Math.abs(a.d - best.d) - Math.abs(b.d - best.d)).slice(0, 5).sort((a, b) => a.d - b.d);
+    $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Where on the route?" }), el("p", { className: "soft", textContent: "It passes here more than once." }), el("div", { className: "passes" }, ...all.map(q => el("button", { className: q === best ? "best" : "", onclick: () => { $("book").close(); note(q.d) } }, el("b", { textContent: `At ${far(q.d)}` }), `, planned ${clockOf(P.timeAt(list, planned, q.d))}`))), el("button", { textContent: "Cancel", onclick: () => $("book").close() })); $("book").showModal();
+  }, () => done("Your location is not available."), { enableHighAccuracy: true, maximumAge: 15000, timeout: 40000 });
+}
+function going() {   // how the trip stands, from its start until a day after its end
+  if (!plan || plan.start > Date.now() || plan.end < Date.now() - 24 * HOUR) return []; const g = plan.at ? seen() : null, min = g ? Math.round(plan.late / MINUTE) : 0, at = P.where(list, plan, Date.now()).d, whole = far(list.at(-1).d);
+  const text = over() ? g && g.d > list.at(-1).d - 60 ? "Finished." : "By the plan this trip is over." : g ? `${Math.abs(min) < 3 ? "On time" : `${lasts(Math.abs(min))} ${min > 0 ? "behind" : "ahead of"} plan`} at ${new Date(g.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. Now about ${far(at)} of ${whole}, done ${clockOf(plan.end)}.` : `Under way: ${far(at)} of ${whole} by the plan.`;
+  return [el("div", { className: "going" }, el("span", { textContent: text }), el("button", { className: "main", textContent: finding ? "Finding you…" : "I'm here", title: "Move the times to where you are now", disabled: finding, onclick: imHere }), ...(g ? [el("button", { textContent: "Back to plan", onclick: () => note(null) })] : []))];
+}
+function paintNow() {
+  if (!planning() || !underway() || !list) { marker?.remove(); marker = null; return } const p = P.where(list, plan, Date.now()), name = seen() ? "About where you are now" : "Where the plan has you now";
+  marker ??= L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 850, icon: L.divIcon({ className: "pin", html: '<div class="now">Now</div>' }) }); marker.options.alt = name; marker.setLatLng([p.lat, p.lon]).addTo(map);
+}
+// Time goes on by itself while the page is open, but not under a finger or in a field that is being filled in
+let was = 0; const tick = () => { if (document.hidden || !planning() || drawing || sliding || !plan || pane.open && tab === "points" || /INPUT|SELECT/.test(document.activeElement?.tagName) || pane.matches(":active")) return; const state = underway() ? 1 : over() ? 2 : 0; if (state || state !== was) { was = state; show(); sky() } }; setInterval(tick, 2 * MINUTE); document.addEventListener("visibilitychange", tick);
 function sky() {   // asked only while the forecast is open, and once the route has been still for a moment
   clearTimeout(wake); if (distant(route)) { turnSky++; skyState = ""; return } if (!more || !list || !planning() || weatherAt && Date.now() - weatherAt.asked < 30 * MINUTE) return; const mine = ++turnSky, from = list; skyState = "Loading the forecast…"; show();
   wake = setTimeout(async () => {
-    try { const spots = P.places(from), few = P.places(from, 6), [got, dust] = await Promise.all([fetched(FC.along(spots)).then(a => [].concat(a)), fetched(air.along(few)).then(a => [].concat(a).map(air.read)).catch(() => null)]), nearest = d => dust?.[few.reduce((b, p, i) => Math.abs(p.d - d) < Math.abs(few[b].d - d) ? i : b, 0)]; if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), kept: offline.from.get(new URL(FC.along(spots)).href), airless: !dust, all: spots.map((s, i) => ({ d: s.d, hours: air.join(FC.readSpot(got[i], Date.now()).hours, nearest(s.d)) })) }; skyState = "" } catch { if (mine !== turnSky) return; skyState = offline.off() ? "No connection, and no saved forecast for this route." : "The forecast could not be loaded." } show();
+    try { const spots = P.places(from), few = P.places(from, 6), [got, dust] = await Promise.all([fetched(FC.along(spots)).then(a => [].concat(a)), fetched(air.along(few)).then(a => [].concat(a).map(air.read)).catch(() => null)]), nearest = d => dust?.[few.reduce((b, p, i) => Math.abs(p.d - d) < Math.abs(few[b].d - d) ? i : b, 0)]; if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), kept: offline.from.get(new URL(FC.along(spots)).href), airless: !dust, all: spots.map((s, i) => ({ d: s.d, hours: air.join(FC.readSpot(got[i], Math.min(Date.now(), Math.max(route.start, Date.now() - 48 * HOUR))).hours, nearest(s.d)) })) }; weatherAt.next = weatherAt.all.map(p => ({ ...p, hours: p.hours.filter(h => h.t >= weatherAt.asked - HOUR) })); skyState = "" } catch { if (mine !== turnSky) return; skyState = offline.off() ? "No connection, and no saved forecast for this route." : "The forecast could not be loaded." } show();
   }, weatherAt ? 50 : 700);
 }
 
@@ -205,7 +236,9 @@ async function study() {
   land = { at: failed.length ? Date.now() - 28 * MINUTE : Date.now(), failed, stake: deep.value?.stake, zones: avy.value?.used ?? [], bulletins: avy.value?.bulletins ?? [], warned: warned.value?.list ?? [], facts: from.map((_, i) => ({ steep: [], on: false, ridge: false, canyon: false, ...t.value?.out[i], open: trees.value?.out[i] ?? null, water: !!water.value?.out[i], zone: avy.value?.out[i] ?? -1 })) }; show();
 }
 const winter = t => { const m = new Date(t).getMonth(); return m > 9 || m < 5 };
-function findRisks() { risks = more && planning() && land?.facts && weatherAt && plan && land.facts.length === list?.length && plan.start > Date.now() - HOUR ? H.periods(list, plan, weatherAt.all, land.facts, land.bulletins, winter, P.weather, land.stake) : null; paintRisks() }
+function findRisks() { risks = more && planning() && land?.facts && weatherAt && plan && land.facts.length === list?.length && plan.end > Date.now() && weatherAt.next.every(p => p.hours.length) ? H.periods(list, plan, weatherAt.next, land.facts, land.bulletins, winter, P.weather, land.stake) : null; if (risks && underway()) risks = toCome(risks); paintRisks() }
+// Only what is still ahead
+function toCome(all) { const now = Date.now(), i = plan.arrive.findLastIndex(t => t <= now); return all.filter(r => r.to > now).map(r => r.from >= now ? r : { ...r, from: now, a: Math.min(r.b, Math.max(r.a, i)), meters: Math.min(r.meters, Math.max(0, list[r.b].d - list[Math.max(r.a, i)].d)) }) }
 let risky = []; const riskPen = L.svg({ pane: "risks", padding: .4 });
 // The sign of a kind of hazard, the same on the chart, in the list and on the map: a disc of its color, 24 wide around the middle
 // With a danger level of avalanches, its number is on the corner in the color of the danger scale
@@ -225,7 +258,7 @@ map.on("zoomend", () => { if (risky.length) paintRisks() });
 const spanOf = r => { const same = new Date(r.from).toDateString() === new Date(r.to).toDateString(), t = v => new Date(v).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return r.to - r.from < 60e3 ? clockOf(r.from) : `${clockOf(r.from)} to ${same ? t(r.to) : clockOf(r.to)}` };
 function hazards() {   // in words, above the chart
   const out = [], note = (t, cls = "soft") => out.push(el("p", { className: cls, textContent: t })); if (land?.long) { note("Hazards are worked out for routes up to 200 km (124 miles)."); return out } if (!land || land.loading) { note("Working out hazards…"); return out } if (!risks) return out;
-  const during = land.warned.filter(w => (w.until === null || w.until > plan.start) && (w.from === null || w.from < plan.end)); for (const w of during) { const d = el("details", { className: "alert" }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.until ? `Until ${clockOf(w.until)}. ` : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t }))); d.style.setProperty("--c", ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"][w.hard]); out.push(d) }
+  const during = land.warned.filter(w => (w.until === null || w.until > Math.max(plan.start, Date.now())) && (w.from === null || w.from < plan.end)); for (const w of during) { const d = el("details", { className: "alert" }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.until ? `Until ${clockOf(w.until)}. ` : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t }))); d.style.setProperty("--c", ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"][w.hard]); out.push(d) }
   const groups = new Map(); for (const r of risks) { const k = r.kind + (r.day ?? "") + (r.by ?? "") + (r.kind === "avalanche" ? r.level : ""); groups.has(k) ? groups.get(k).push(r) : groups.set(k, [r]) }
   for (const rs of [...groups.values()].sort((a, b) => (a[0].kind === "unknown") - (b[0].kind === "unknown") || (a[0].kind === "avalanche" && b[0].kind === "avalanche" ? b[0].level - a[0].level : 0))) {
     const { kind, day, by } = rs[0], level = Math.max(...rs.map(r => r.level)), why = [...new Set(rs.flatMap(r => [...r.why]))].join(" and "), meters = rs.reduce((a, r) => a + r.meters, 0), times = rs.slice(0, 3).map(spanOf).join("; ") + (rs.length > 3 ? `; ${rs.length - 3} more` : ""), dot = badge(kind, level);
@@ -279,7 +312,7 @@ addEventListener("popstate", () => { if (pane.open) { wentIn = false; pane.close
 function fillTrip(how) {
   if (!pane.open) { pane.replaceChildren(el("div", { className: "bar" }, el("h2", { id: "triptitle" }), el("button", { className: "done", onclick: () => turnTo(behind) }), el("button", { className: "shut", textContent: "Close", onclick: () => pane.close() })), el("div")); pane.show(); document.body.classList.add("beside"); pane.scrollTop = 0 }
   const body = pane.lastChild, was = pane.scrollTop, on = /^dial/.test(document.activeElement?.id) && document.activeElement.id; $("triptitle").textContent = route.name || "Route without a name"; pane.dataset.tab = tab; pane.querySelector(".done").textContent = tab === "stops" ? "Graphs" : "Done"; pane.classList.toggle("editing", tab === "points"); pane.classList.toggle("later", distant(route));
-  redrawing = true; body.replaceChildren(...(!plan || plan.stops.length !== stopsOf().length ? [el("p", { className: "soft", textContent: "Working out the route…" })] : [...sums(), ...(sayings("offline").length ? [el("p", { className: "wx", textContent: sayings("offline").join(" ") })] : []), ...(tab === "points" ? waypoints() : tab === "stops" ? atStops() : [how(), ...(shared.kept ? [shared.kept.row(route.id)] : []), ...details()])])); redrawing = false; pane.scrollTop = was;
+  redrawing = true; body.replaceChildren(...(!plan || plan.stops.length !== stopsOf().length ? [el("p", { className: "soft", textContent: "Working out the route…" })] : [...sums(), ...(sayings("offline").length ? [el("p", { className: "wx", textContent: sayings("offline").join(" ") })] : []), ...(tab === "points" ? [] : going()), ...(tab === "points" ? waypoints() : tab === "stops" ? atStops() : [how(), ...(shared.kept ? [shared.kept.row(route.id)] : []), ...details()])])); redrawing = false; pane.scrollTop = was;
   if (on && $(on)) ($(on).disabled ? $(on).parentNode.querySelector("input") : $(on)).focus({ preventScroll: true });
 }
 function sums() {
@@ -292,35 +325,36 @@ function naming(focus) {
   if (!route.name || focus) { box.append(field = input()); return box }
   box.append(el("button", { className: "go", textContent: route.name, title: "Forecast for this route", onclick: () => openUp() }), el("button", { className: "pen", textContent: "✎", title: "Rename", ariaLabel: "Rename the route", onclick() { box.replaceWith(naming(true)); field.focus(); field.select() } })); return box;
 }
-const startDial = name => dial("start", name, route.start, nowish(), lastly(), start => reset({ start }), el("button", { id: "dialdate", textContent: "Later date…", onclick: pickDate }));
+const startDial = name => dial("start", name, route.start, underway() ? Math.min(route.start, nowish()) : nowish(), lastly(), start => reset({ start }), el("button", { id: "dialdate", textContent: "Later date…", onclick: pickDate }));
 function show() {
-  if (sliding && planning()) return; const box = $("plan"); box.hidden = !planning(); findRisks(); if (!planning()) return; const n = route.points.length, edit = () => el("button", { className: "edit", textContent: "Edit waypoint times", onclick: () => openUp("points") }), how = () => { const start = startDial("Start"); if (more) start.querySelector(".player").append(el("button", { className: "tostops", textContent: "Waypoints", onclick: () => turnTo("stops") })); return el("div", { className: "how" }, start, ...(more ? [] : [edit()])) };
+  if (sliding && planning()) return; const box = $("plan"); box.hidden = !planning(); findRisks(); paintNow(); if (!planning()) return; const n = route.points.length, edit = () => el("button", { className: "edit", textContent: "Edit waypoint times", onclick: () => openUp("points") }), how = () => { const start = startDial("Start"); if (more) start.querySelector(".player").append(el("button", { className: "tostops", textContent: "Waypoints", onclick: () => turnTo("stops") })); return el("div", { className: "how" }, start, ...(more ? [] : [edit()])) };
   if (more) { if (n > 1) fillTrip(how); else if (pane.open) return pane.close(); else more = false } if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : book.routes.length ? "Click a route on the map to open it, or draw or import another." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next. Double-tap the last point to finish." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
   const typing = field && document.activeElement === field ? field : null, marks = typing && [typing.selectionStart, typing.selectionEnd], on = !more && /^dial/.test(document.activeElement?.id) && document.activeElement.id; redrawing = true;
-  box.replaceChildren(el("div", { className: "top" }, typing?.parentNode ?? naming(), el("button", { textContent: "Forecast", onclick: () => openUp() })), ...sums(), ...(more ? [] : [how()])); box.classList.toggle("later", distant(route));
+  box.replaceChildren(el("div", { className: "top" }, typing?.parentNode ?? naming(), el("button", { textContent: "Forecast", onclick: () => openUp() })), ...sums(), ...(more ? [] : [...going(), how()])); box.classList.toggle("later", distant(route));
   if (typing) { typing.focus({ preventScroll: true }); typing.setSelectionRange(...marks) } redrawing = false;
   if (on && $(on)) ($(on).disabled ? $(on).parentNode.querySelector("input") : $(on)).focus({ preventScroll: true }); low();
 }
 function details() {
-  const u = W.units(set.metric), out = [], hrs = weatherAt ? P.hours(list, plan, weatherAt.all) : null, known = hrs?.filter(Boolean) ?? [], late = plan.start < Date.now() - HOUR;
-  if (late) out.push(el("p", { className: "wx", textContent: "The start is in the past: choose a later one for a forecast." }));
+  const u = W.units(set.metric), out = [], on = underway(), hrs = weatherAt ? P.hours(list, plan, weatherAt.all) : null, rest = on && hrs ? P.hours(list, { ...plan, start: Date.now() }, weatherAt.all) : hrs, known = rest?.filter(Boolean) ?? [], late = over();
+  if (late) out.push(el("p", { className: "wx", textContent: "Choose a later start for a forecast." }));
   else if (distant(route)) { }
   else if (!weatherAt) { if (skyState) out.push(el("p", { className: "wx", textContent: skyState }), ...(/not/.test(skyState) ? [el("button", { textContent: "Try again", onclick: sky })] : [])) }
-  else if (!known.length) out.push(el("p", { className: "wx", textContent: "The forecast does not reach this trip yet." }));
+  else if (!known.length) out.push(el("p", { className: "wx", textContent: on ? "There is no forecast for the rest of this trip." : "The forecast does not reach this trip yet." }));
   else {
     const t = known.map(h => h.temp).filter(v => v !== null), all = FC.total(known, known.length), gust = Math.max(...known.map(h => h.gust ?? h.wind ?? 0)), storm = known.map(h => h.storm).filter(v => v !== null), worst = known.reduce((a, h) => (h.gust ?? 0) > (a.gust ?? 0) ? h : a);
-    out.push(el("p", { className: "wx" }, el("b", { textContent: "On the way: " }), `${u.temp(Math.min(...t))} to ${u.temp(Math.max(...t))}, gusts to ${u.wind(gust)} ${u.speed}${gust ? ` (${clockOf(worst.t)})` : ""}, snow ${amount(all.snow, true)}, rain or mix ${amount(all.rain, false)}, lightning ${storm.length ? `${Math.round(Math.max(...storm))}%${storm.length < known.length ? " while covered" : ""}` : "not covered"}.${known.length < hrs.length ? " The forecast ends before the trip does." : ""}`), ...hazards(), chart(hrs, u));
+    out.push(el("p", { className: "wx" }, el("b", { textContent: on ? "Still ahead: " : "On the way: " }), `${u.temp(Math.min(...t))} to ${u.temp(Math.max(...t))}, gusts to ${u.wind(gust)} ${u.speed}${gust ? ` (${clockOf(worst.t)})` : ""}, snow ${amount(all.snow, true)}, rain or mix ${amount(all.rain, false)}, lightning ${storm.length ? `${Math.round(Math.max(...storm))}%${storm.length < known.length ? " while covered" : ""}` : "not covered"}.${known.length < rest.length ? " The forecast ends before the trip does." : ""}`), ...hazards(), chart(hrs, u));
   }
   out.push(el("p", { className: "soft", innerHTML: 'Times are in this device\'s time zone. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); return out;
 }
 function atStops() {   // the time and weather at each waypoint; one opens to change its name and times
   const u = W.units(set.metric), out = [el("div", { className: "how" }, el("button", { className: "edit", textContent: "Edit waypoint times", onclick: () => turnTo("points") }))];
   stopsOf().forEach((p, n, stops) => {
-    const s = plan.stops[n], w = weatherAt && s.arrive > Date.now() - HOUR ? P.weather(weatherAt.all, list[s.i].d, s.arrive) : null; out.push(el("button", { className: "stopat", title: "Name and times", onclick: () => turnTo("points", n) }, el("i", { textContent: n + 1 }), el("span", {}, el("b", { textContent: p.name || label(n, stops.length) }), `, ${s.leave - s.arrive < MINUTE ? clockOf(s.arrive) : spanOf({ from: s.arrive, to: s.leave })}`, el("br"), w ? `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}${w.wind === null ? "" : `, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}`}` : "No forecast for this time")));
+    const s = plan.stops[n], gone = s.leave < Date.now() && plan.start < Date.now(), w = weatherAt && !gone ? P.weather(weatherAt.all, list[s.i].d, Math.max(s.arrive, Math.min(Date.now(), s.leave))) : null; out.push(el("button", { className: gone ? "stopat gone" : "stopat", title: "Name and times", onclick: () => turnTo("points", n) }, el("i", { textContent: n + 1 }), el("span", {}, el("b", { textContent: p.name || label(n, stops.length) }), `, ${s.leave - s.arrive < MINUTE ? clockOf(s.arrive) : spanOf({ from: s.arrive, to: s.leave })}`, el("br"), w ? `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}${w.wind === null ? "" : `, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}`}` : gone ? n ? "Behind you" : "Started" : "No forecast for this time")));
   });
   return out;
 }
-function waypoints() {   // names, travel and stops, to change
+function waypoints() {   // names, travel and stops, to change: those of the plan, wherever the traveler is
+  const plan = planned;
   const stops = stopsOf(), timed = route.points.some(p => p.clock), out = [el("div", { className: "how" }, picker("By", P.TYPES, route.type, type => reset({ type })), picker("Pace", timed ? { recorded: ["As recorded"], ...P.PACES } : P.PACES, route.recorded && timed ? "recorded" : route.pace, v => reset(v === "recorded" ? { recorded: true } : { recorded: false, pace: v })))]; stops.forEach((p, n) => {
     const s = plan.stops[n], last = n === stops.length - 1, before = plan.stops[n - 1], from = Math.floor((s.arrive + 5000) / 60e3) * 60e3;
     if (n) { const part = list.slice(before.i, s.i + 1), c = P.climb(part.map(q => q.h)), took = (s.arrive - before.leave) / 60e3; out.push(el("div", { className: "legat" }, `${far(part.at(-1).d - part[0].d)}, up ${high(c.up)}, down ${high(c.down)}`, s.recorded ? el("div", { textContent: `Travel ${lasts(took)}, ${s.recorded === "all" ? "" : "partly "}as recorded` }) : el("div", { className: "travel" }, lasting("Travel", took, v => alter(p.id, { fixed: v || null })), ...(p.fixed != null ? [el("button", { textContent: `Use the pace: ${lasts(s.pace)}`, onclick: () => alter(p.id, { fixed: null }) })] : [])))) }
@@ -360,6 +394,8 @@ function chart(hrs, u) {   // height, rain and snow, temperature, wind and light
   strip("Sky cover, %", () => { const p = pick("sky", v => v); if (p.every(q => q[1] === null)) return box.append(text(left + 4, top + 22, "Not covered at this time", "start")); box.append(path(p, scaled([0, 100], 100, true), "sky")) });
   strip("Chance of lightning, %", () => { const p = pick("storm", v => v); if (p.every(q => q[1] === null)) return box.append(text(left + 4, top + 22, "Not covered at this time", "start")); box.append(path(p, scaled(p.map(q => q[1]), 20, true), "bolt")) });
   if (steps.some(s => s.w?.aqi != null)) strip("Air quality index", () => { const p = pick("aqi", v => v), y = scaled([...p.map(q => q[1]), 100], 100, true); overlay(t => { const w = P.weather(weatherAt.all, P.where(list, plan, t).d, t); return w?.aqi == null ? null : y(w.aqi) }, top + tall, (risks ?? []).filter(r => r.kind === "air"), tall); box.append(path(p, y, "aqi")) });
+  // What is behind is grayed out, up to now
+  const now = Date.now(), on = now > from && now < to; if (on) { const px = x(now); frames.forEach(([a, b], i) => box.append(svg("rect", { x: left, y: a, width: Math.max(0, px - left), height: b - a, class: "behind" }), svg("line", { x1: px, x2: px, y1: a, y2: b, class: "nowline" }), ...(i ? [] : [text(Math.min(wide - right - 12, Math.max(left + 12, px)), a - 4, "Now", "middle")]))) }
   box.append(...signs);
   const mark = svg("path", { class: "mark" }); box.append(mark); box.setAttribute("viewBox", `0 0 ${wide} ${top - gap + 18}`);
   // Where the traveler is then and the weather there: every value in its own place, so that nothing jumps while the finger moves
@@ -374,7 +410,7 @@ function chart(hrs, u) {   // height, rain and snow, temperature, wind and light
     const r = box.getBoundingClientRect(), t = Math.min(to, Math.max(from, from + ((e.clientX - r.left) / r.width * wide - left) / (wide - left - right) * (to - from))), p = tell(t); mark.setAttribute("d", frames.map(([a, b]) => `M${x(t).toFixed(1)} ${a}V${b}`).join(""));
     here ??= L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: "pin", html: '<div class="here"></div>' }) }); here.setLatLng([p.lat, p.lon]).addTo(map);
   };
-  tell(from); return el("div", { className: "plot" }, read, box);
+  tell(on ? now : from); return el("div", { className: "plot" }, read, box);
 }
 
 // ---- Importing, and the list of routes

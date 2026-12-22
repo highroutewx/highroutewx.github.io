@@ -94,6 +94,27 @@ globalThis.trip = (() => {
     }
     return { arrive, leave, stops: out, start, end: arrive.at(-1) };
   }
+  /** Where the plan has the traveler at a distance: the time there. At a stop: the arrival, until the departure is past */
+  function timeAt(list, plan, d, now = -Infinity) {
+    let i = list.findIndex(s => s.d >= d - .01); if (i < 0) i = list.length - 1; if (!i) return plan.start; const a = list[i - 1], b = list[i];
+    if (plan.leave[i] > plan.arrive[i] && b.d - d < 60) return Math.min(Math.max(now, plan.arrive[i]), plan.leave[i]); if (plan.leave[i - 1] > plan.arrive[i - 1] && d - a.d < 60) return Math.min(Math.max(now, plan.arrive[i - 1]), plan.leave[i - 1]);
+    return plan.leave[i - 1] + (d - a.d) / (b.d - a.d || 1) * (plan.arrive[i] - plan.leave[i - 1]);
+  }
+  /** The same trip for a traveler who is at a distance at a time: what is behind is stretched to end then, what is ahead moves along.
+   *  A stay of 4 hours or more, such as a night, takes up the difference, so that the next day starts as planned. late: milliseconds behind the plan */
+  const NIGHT = 4;
+  function moved(list, plan, d, at) {
+    const due = timeAt(list, plan, d, at), late = at - due, begun = plan.start, k = due > begun ? Math.max(0, at - begun) / (due - begun) : 0, was = t => due > begun ? begun + (t - begun) * k : begun; let ahead = late;
+    const arrive = [], leave = [], put = (a, l) => { const arrives = a <= due && !(a === due && due === begun) ? was(a) : a + ahead; let leaves; if (l <= due && due > begun) leaves = was(l); else { leaves = l + ahead; if (l - a >= NIGHT * HOUR && a >= due) { leaves = Math.max(arrives, l); ahead = leaves - l } else if (l - a >= NIGHT * HOUR) { leaves = Math.max(at, l); ahead = leaves - l } } arrive.push(arrives); leave.push(Math.max(arrives, leaves)) };
+    list.forEach((s, i) => put(plan.arrive[i], plan.leave[i])); arrive[0] = begun;
+    return { ...plan, arrive, leave, stops: plan.stops.map(s => ({ ...s, arrive: arrive[s.i], leave: leave[s.i] })), end: arrive.at(-1), late, d, at };
+  }
+  /** Every place where a route passes near a spot, at most so many meters farther than the nearest: [{ d, far }], and the least distance */
+  function passes(list, p, slack = 60) {
+    const w = Math.cos(p[0] * RAD), near = []; for (let i = 0; i + 1 < list.length; i++) { const a = list[i], b = list[i + 1], dx = (b.lon - a.lon) * w, dy = b.lat - a.lat, n = dx * dx + dy * dy, t = n ? Math.min(1, Math.max(0, ((p[1] - a.lon) * w * dx + (p[0] - a.lat) * dy) / n)) : 0; near.push({ d: a.d + t * (b.d - a.d), far: meters(p, [a.lat + t * dy, a.lon + t * (b.lon - a.lon)]) }) }
+    const least = Math.min(...near.map(q => q.far)), out = []; let open = null; for (const q of near) { if (q.far > least + slack) { open = null; continue } if (!open) out.push(open = { ...q }); else if (q.far < open.far) Object.assign(open, q) }
+    return { least, all: out };
+  }
   function where(list, plan, t) {   // at a time: { lat, lon, d, h, still }
     let a = 0, b = list.length - 1; if (t <= plan.start) return { ...list[0], still: false }; if (t >= plan.end) return { ...list[b], still: false };
     while (b - a > 1) { const m = a + b >> 1; plan.arrive[m] <= t ? a = m : b = m } if (t <= plan.leave[a]) return { ...list[a], still: plan.leave[a] > plan.arrive[a] };
@@ -116,5 +137,5 @@ globalThis.trip = (() => {
   function hours(list, plan, all) {
     const out = []; for (let t = Math.floor(plan.start / HOUR) * HOUR; t < Math.max(plan.end, plan.start + 1); t += HOUR) { const a = Math.max(t, plan.start), b = Math.min(t + HOUR, plan.end), at = where(list, plan, (a + b) / 2), w = weather(all, at.d, Math.min(t + HOUR - 1, Math.max(t + 1, (a + b) / 2))); if (!w) { out.push(null); continue } const part = (b - a) / HOUR; out.push({ ...w, t: a, end: b, water: w.water * part, snow: w.snow * part, at }) } return out;
   }
-  return { clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, onLine, samples, spacing, smooth, climb, minutes, schedule, where, places, weather, hours };
+  return { clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, onLine, samples, spacing, smooth, climb, minutes, schedule, timeAt, moved, passes, where, places, weather, hours };
 })();
