@@ -32,7 +32,7 @@ globalThis.featureLayer = (() => {
   const along = { "symbol-placement": "line", "symbol-spacing": 350 };
   const height = unit => { const key = unit === "m" ? "ele" : "ele_ft"; return ["case", ["has", key], ["concat", "\n", ["to-string", ["round", ["to-number", ["get", key]]]], unit === "m" ? " m" : " ft"], ""] };
   const styleFor = unit => ({ version: 8, glyphs: "https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf",
-    sources: { osm: { type: "vector", url: "https://tiles.openfreemap.org/planet" } },
+    sources: { osm: { type: "vector", url: "https://tiles.openfreemap.org/planet" }, shut: { type: "geojson", data: { type: "FeatureCollection", features: [] } } },
     layers: [
       line("state", "boundary", ["all", ["==", ["get", "admin_level"], 4], ["!=", ["get", "maritime"], 1]], 3, "rgba(255,255,255,.75)", [3, .6, 10, 1.6], [4, 2]),
       line("country", "boundary", ["all", ["==", ["get", "admin_level"], 2], ["!=", ["get", "maritime"], 1]], 2, WHITE, [3, 1, 10, 2.4]),
@@ -43,6 +43,7 @@ globalThis.featureLayer = (() => {
       label("trail-name", "transportation_name", 13, name, [13, 10.5, 17, 13], { filter: is("path", "track"), layout: along, color: "#dbe3d1" }),
       label("lift-name", "transportation_name", 13, name, [13, 10.5, 17, 13], { filter: is("aerialway"), layout: along, color: "#ffc2c2" }),
       label("street-name", "transportation_name", 13, name, [13, 10.5, 17, 14], { filter: ["!", is("path", "track", "aerialway", "motorway", "trunk", "primary")], layout: along }),
+      (({ "source-layer": _, ...l }) => ({ ...l, source: "shut" }))(label("shut-name", "", 13, ["get", "text"], [13, 10.5, 17, 13], { layout: { "symbol-placement": "line-center", "text-max-angle": 80 }, color: "#dbe3d1" })),   // closed trails and tracks, from base.js
       label("route", "transportation_name", 8, ["get", "ref"], [8, 10, 14, 12.5], { filter: ["all", is("motorway", "trunk", "primary", "secondary"), ["has", "ref"]], layout: { ...along, "text-rotation-alignment": "viewport" }, font: "Bold", color: "#fff4d6" }),
       label("poi", "poi", 14, name, [14, 10.5, 17, 12.5], { filter: ["all", ["has", "name"], is("campsite", "lodging", "hospital", "fuel", "parking", "information", "railway", "shelter", "alpine_hut", "ranger_station", "ferry_terminal")], layout: { ...dot, "symbol-sort-key": ["get", "rank"] }, color: "#e7ebf1" }),
       label("park", "park", 9, name, [9, 10.5, 13, 13], { filter: ["==", ["geometry-type"], "Point"], font: "Italic", color: "#cfeec0" }),
@@ -89,7 +90,7 @@ globalThis.featureLayer = (() => {
   const numbers = unit => ({ id: "contour-height", type: "symbol", source: "contours", "source-layer": "contours", minzoom: 10, filter: [">", ["get", "level"], 0],
     layout: { "symbol-placement": "line", "symbol-spacing": 280, "text-field": ["concat", ["number-format", ["get", "ele"], {}], " " + unit], "text-font": ["Noto Sans Regular"], "text-size": size(10, 9.5, 14, 11.5), "text-padding": 8 } });
   const feetStyle = (source, unit, kept) => ({ version: 8, glyphs: styleFor().glyphs,
-    sources: { osm: styleFor().sources.osm, dem: { type: "raster-dem", encoding: "terrarium", tiles: [kept ? HEIGHTS : source.sharedDemProtocolUrl], maxzoom: kept ? 12 : 13, tileSize: 256 },
+    sources: { osm: styleFor().sources.osm, shut: styleFor().sources.shut, dem: { type: "raster-dem", encoding: "terrarium", tiles: [kept ? HEIGHTS : source.sharedDemProtocolUrl], maxzoom: kept ? 12 : 13, tileSize: 256 },
       contours: lines(source, unit) },
     layers: [
       { id: "land", type: "background", paint: { "background-color": "#f3f3f1" } },
@@ -114,5 +115,10 @@ globalThis.featureLayer = (() => {
   const contours = async (pane, unit) => { const source = await terrain(); return over(pane, contourStyle(source, unit)) };
 
   // A Leaflet layer, once the drawing library has loaded. `pane` is the map pane it is drawn in, `unit` is ft or m for summits
-  return Object.assign((pane, unit) => over(pane, styleFor(unit)), { feet, contours, library: [CSS, ...FILES, CONTOURS].map(([path]) => CDN + path) });
+  const shut = (layer, called, list) => {   // list: [{ text, line }]: written instead of the map's own labels with the names called
+    const gl = layer.getMaplibreMap(), put = () => { if (layer.getMaplibreMap() !== gl) return; const names = [...new Set(called.filter(Boolean))];
+      gl.getSource("shut").setData({ type: "FeatureCollection", features: list.map(l => ({ type: "Feature", properties: { text: l.text }, geometry: { type: "LineString", coordinates: l.line } })) }); gl.setFilter("trail-name", names.length ? ["all", is("path", "track"), ["!", ["in", name, ["literal", names]]]] : is("path", "track")) };
+    if (gl) gl.getSource("shut") ? put() : gl.once("load", put);
+  };
+  return Object.assign((pane, unit) => over(pane, styleFor(unit)), { shut, feet, contours, library: [CSS, ...FILES, CONTOURS].map(([path]) => CDN + path) });
 })();

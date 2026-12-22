@@ -7,8 +7,8 @@ globalThis.trails = (() => {
 
   // ---- The roads and trails of one tile: [{ kind, slow, level, points: [x, y, …] }], cut at the tile's edge
   const SLOW = { path: 1, track: 1, pedestrian: 1, service: 1.1, minor: 1.1, tertiary: 1.2, secondary: 1.4, primary: 1.7, trunk: 3, busway: 3 };   // how much longer a walker would go to avoid it
-  function read(buffer, tx, ty, streams, all) {   // all: also what nobody may walk on, such as motorways, to draw it. streams: the zoom of the tile, to read its rivers and streams instead: [[x, y, …], …]
-    const layer = streams ? "waterway" : "transportation", times = streams ? 2 ** (Z - streams) : 1;
+  function read(buffer, tx, ty, streams, all, named) {   // named: the names of trails and tracks instead, [{ name, points }]. all: also what nobody may walk on, such as motorways, to draw it. streams: the zoom of the tile, to read its rivers and streams instead: [[x, y, …], …]
+    const layer = streams ? "waterway" : named ? "transportation_name" : "transportation", times = streams ? 2 ** (Z - streams) : 1;
     const b = new Uint8Array(buffer), dv = new DataView(b.buffer, b.byteOffset, b.byteLength), words = new TextDecoder(); let p = 0;
     const int = () => { let v = 0, m = 1, c; do { c = b[p++]; v += (c & 127) * m; m *= 128 } while (c > 127); return v };
     const fields = (end, take) => { while (p < end) { const t = int(), kind = t & 7, n = t >>> 3; if (kind === 2) { const stop = int() + p; take(n, stop); p = stop } else if (kind === 0) take(n, null, int()); else { const at = p; p += kind === 5 ? 4 : 8; take(n, null, null, at) } } };
@@ -23,12 +23,22 @@ globalThis.trails = (() => {
       });
       for (const f of found) {
         if (f.type !== 2) continue; const tag = {}; for (let i = 0; i < f.tags.length; i += 2) tag[names[f.tags[i]]] = values[f.tags[i + 1]];
-        let slow = streams ? tag.brunnel === "tunnel" ? 0 : 1 : SLOW[tag.class] ?? (all && tag.class === "motorway" ? 9 : 0); if (!slow || tag.foot === "no" && !all) continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
+        if (named && !/^(path|track)$/.test(tag.class)) continue; let slow = streams ? tag.brunnel === "tunnel" ? 0 : 1 : SLOW[tag.class] ?? (all && tag.class === "motorway" ? 9 : 0); if (!slow || tag.foot === "no" && !all) continue; if (tag.access === "no" && !/yes|designated|permissive/.test(tag.foot ?? "")) slow *= 4;
         const level = tag.brunnel === "bridge" ? 1 : tag.brunnel === "tunnel" ? -1 : 0, m = SIDE / extent * times; let x = 0, y = 0, line = null;
-        const close = () => { if (streams) { if (line?.length > 2) out.push(line) } else if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push({ kind: tag.subclass || tag.class, slow, level, points }) };
+        const close = () => { if (streams) { if (line?.length > 2) out.push(line) } else if (line?.length > 2) for (const points of cut(line, tx * SIDE, ty * SIDE)) out.push(named ? { name: tag["name:en"] ?? tag.name ?? "", points } : { kind: tag.subclass || tag.class, slow, level, points }) };
         for (let i = 0; i < f.shape.length;) { const op = f.shape[i] & 7, count = f.shape[i++] >>> 3; for (let c = 0; c < count && op < 3; c++) { const a = f.shape[i++], d = f.shape[i++]; x += (a >>> 1) ^ -(a & 1); y += (d >>> 1) ^ -(d & 1); if (op === 1) { close(); line = [] } line.push(Math.round(tx * SIDE * times + x * m), Math.round(ty * SIDE * times + y * m)) } } close();
       }
     });
+    return out;
+  }
+  /** A line cut where its name changes: [{ name, points }], "" where none of names (read, named) lies along it. */
+  function called({ points: q }, names, near = 10) {
+    const out = [];
+    for (let i = 0; i + 3 < q.length; i += 2) {
+      const x = (q[i] + q[i + 2]) / 2, y = (q[i + 1] + q[i + 3]) / 2; let best = near, name = "";
+      for (const { name: called, points: p } of names) for (let j = 0; j + 3 < p.length; j += 2) { const dx = p[j + 2] - p[j], dy = p[j + 3] - p[j + 1], t = Math.max(0, Math.min(1, ((x - p[j]) * dx + (y - p[j + 1]) * dy) / (dx * dx + dy * dy || 1))), d = Math.hypot(x - p[j] - t * dx, y - p[j + 1] - t * dy); if (d < best) { best = d; name = called } }
+      if (out.at(-1)?.name === name) out.at(-1).points.push(q[i + 2], q[i + 3]); else out.push({ name, points: [q[i], q[i + 1], q[i + 2], q[i + 3]] });
+    }
     return out;
   }
   function cut(q, x0, y0) {   // tiles overlap a little: each keeps only what is inside its own square
@@ -116,5 +126,5 @@ globalThis.trails = (() => {
   function close(net, x, y) {
     const cx = Math.floor(x / NET), cy = Math.floor(y / NET); for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (const [ax, ay, bx, by] of net.get(`${cx + i},${cy + j}`) ?? []) { const dx = bx - ax, dy = by - ay, f = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); if (Math.hypot(x - ax - f * dx, y - ay - f * dy) <= 50) return true } return false;
   }
-  return { Z, SIDE, motorUrls, motorNet, motored, unit, place, read, cut, network, way, around, length, leg };
+  return { Z, SIDE, motorUrls, motorNet, motored, unit, place, read, called, cut, network, way, around, length, leg };
 })();

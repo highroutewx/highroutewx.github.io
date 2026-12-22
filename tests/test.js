@@ -274,6 +274,10 @@ later.push(async () => {
   const kept = offline.plan({ abc: { live: [forecast.along(trip.places(way(30, .001))), air.along(trip.places(way(30, .001), 6)), hazard.ZONES, hazard.product({ center: "CAIC", id: 1 }), hazard.centerOf("CAIC"), ...Object.values(W.atPoint(39.8, -105.8))], still: [offline.TERRAIN + "13/1/1.png"] } }, true); same(kept.sets.map(s => [s.name, s.wifi]), [["page", false], ["trip-abc", true]]); kept.sets.flatMap(s => [...s.files, ...(s.still ?? [])]).forEach(known);
   for (const [n, step] of [[30, .001], [2000, .001], [3000, .004]]) { const sets = offline.strip("abc", "v1", offline.thin(way(n, step))); same(sets.map(s => s.name), ["map-roads-r-abc", "map-terrain-r-abc"]); assert(sets[0].files.length <= 3000 && sets[1].files.length <= 1000 && sets.every(s => new Set(s.files).size === s.files.length)); sets.flatMap(s => s.files).forEach(known); assert(n > 30 || sets[0].files.some(f => /\/14\//.test(f))) }
   same(offline.thin(way(30, .001)).length, 5); offline.far("v1", []).flatMap(s => s.files).forEach(known); offline.region("RI", "v1", [[-718000, 412000, 5000, 0, 0, 5000, -5000, 0]]).forEach(s => { assert(s.files.length); s.files.forEach(known) }); same([offline.off(), offline.app], [false, null]);
+{ // A closed road takes its name from the line along it, and is cut where the name ends
+  const cut = globalThis.trails.called({ points: [0, 0, 100, 0, 200, 0, 300, 0] }, [{ name: "Mine Road", points: [0, 2, 200, 2] }, { name: "Far", points: [0, 90, 300, 90] }]);
+  assert.deepStrictEqual(cut, [{ name: "Mine Road", points: [0, 0, 100, 0, 200, 0] }, { name: "", points: [200, 0, 300, 0] }]);
+}
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1) });
 
