@@ -2,7 +2,7 @@
 "use strict";
 (() => {
 const FC = forecast, P = trip, H = hazard, HOUR = P.HOUR, { amount, svg, when, windRow, bandOf } = shared, planning = () => set.mode === "route";
-map.createPane("risks").style.cssText = "z-index:415;pointer-events:none"; map.createPane("route").style.cssText = "z-index:420;pointer-events:none";
+map.createPane("risks").style.cssText = "z-index:415;pointer-events:none"; map.createPane("others").style.cssText = "z-index:417;pointer-events:none"; map.createPane("route").style.cssText = "z-index:420;pointer-events:none";
 
 // ---- The routes kept on this device. A route: { id, name, type, pace, start, points }. A point: { id, lat, lon, line: the way there from the point before, how: "snap" | "straight" | "file", stop, name, stay, fixed }.
 // Points are never changed, only replaced: that makes undoing simple
@@ -66,12 +66,19 @@ function stopHere(latlng) {   // a stop on the line, which cuts the way there in
 
 // ---- On the map
 let drawnLines = [], pins = L.layerGroup().addTo(map), here = null; const renderer = L.svg({ pane: "route", padding: .4 });
+// The other routes kept here: a click opens one with its forecast
+const others = L.layerGroup().addTo(map), otherPen = L.svg({ pane: "others", padding: .4 }); let othersNow = [];
+function paintOthers() {
+  const next = planning() ? book.routes.filter(r => r.id !== route.id && r.points.length > 1) : []; if (next.length === othersNow.length && next.every((r, i) => r === othersNow[i])) return; othersNow = next; others.clearLayers();
+  for (const r of next) { const path = r.points.slice(1).map(p => p.line); for (const look of [{ color: "#04130c", weight: 6, opacity: .7 }, { color: "#c9a6ff", weight: 3, opacity: 1 }]) L.polyline(path, { renderer: otherPen, interactive: false, smoothFactor: 1, lineJoin: "round", ...look }).addTo(others);
+    L.polyline(path, { renderer: otherPen, color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); clearTimeout(leaving); map.closePopup(); more = true; switchTo(r) }).bindTooltip(r.name || "Route without a name", { sticky: true }).addTo(others) }
+}
 const stopsOf = () => route.points.filter((p, i, a) => i === 0 || i === a.length - 1 || p.stop);
 function paint() {
-  drawnLines.forEach(l => l.remove()); drawnLines = []; pins.clearLayers(); const on = planning(), rest = route.points.slice(1);
+  paintOthers(); drawnLines.forEach(l => l.remove()); drawnLines = []; pins.clearLayers(); const on = planning(), rest = route.points.slice(1);
   for (const [look, pane] of [[{ color: "#04130c", weight: 7, opacity: .75 }], [{ color: "#3fdc97", weight: 3.6, opacity: 1 }]]) for (const straight of [false, true]) { const part = rest.filter(p => (p.how === "straight" || p.how === "wait") === straight).map(p => p.line); if (part.length) drawnLines.push(L.polyline(part, { renderer, interactive: false, smoothFactor: 1, lineJoin: "round", ...look, ...(straight && look.weight < 5 ? { dashArray: "7 7" } : {}) }).addTo(map)) }
   if (on) {
-    if (rest.length) drawnLines.push(L.polyline(rest.map(p => p.line), { color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); linePopup(e.latlng) }).addTo(map));
+    if (rest.length) drawnLines.push(L.polyline(rest.map(p => p.line), { color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); if (!more) { more = true; show(); sky(); study() } linePopup(e.latlng) }).addTo(map));
     const stops = stopsOf(); for (const p of route.points) { const n = stops.indexOf(p), name = n < 0 ? "Point of the route" : p.name || label(n, stops.length), m = L.marker(at(p), { draggable: true, title: name, alt: name, zIndexOffset: n < 0 ? 0 : 500, icon: L.divIcon({ className: "pin", html: n < 0 ? "<div></div>" : `<div class="stop">${n + 1}</div>` }) }); m.on("dragend", () => moved(p.id, m.getLatLng())).on("click", () => { if (drawing && p === route.points[0] && route.points.length > 2) return add(m.getLatLng()); pointPopup(p.id) }).addTo(pins) }
   }
   $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
@@ -82,7 +89,11 @@ function pointPopup(id) {
   popup(at(p), el("div", { className: "pop" }, el("h2", { textContent: n < 0 ? "Point of the route" : label(n, stops.length) }), ...(n < 0 ? [] : [name]), ...(middle ? [el("button", { textContent: p.stop ? "No stop here" : "Make this a stop", onclick() { map.closePopup(); alter(id, p.stop ? { stop: false, stay: 0, fixed: null } : { stop: true, stay: 15 }) } })] : []), el("button", { textContent: "Delete point", onclick() { map.closePopup(); drop(id) } })));
 }
 function linePopup(latlng) { popup(latlng, el("div", { className: "pop" }, el("h2", { textContent: "Route" }), el("button", { textContent: "Add a stop here", onclick() { map.closePopup(); const s = stopHere(latlng); if (s) pointPopup(s.id) } }))) }
-map.on("click", e => { if (planning() && drawing) add(e.latlng.wrap()) });
+// A click on the map adds a point while drawing. Otherwise it leaves the route, which stays under Routes; but not a click that only closes a popup or the menu, nor one of a double click to zoom in
+let closing = false, leaving = 0;
+$("map").addEventListener("pointerdown", () => { closing = !$("menu").hidden || !!document.querySelector(".leaflet-popup") }, true);
+map.on("click", e => { if (!planning()) return; if (drawing) return add(e.latlng.wrap()); clearTimeout(leaving); if (closing || !route.points.length) return; const was = route.id; leaving = setTimeout(() => { if (planning() && !drawing && route.id === was) switchTo(blank()) }, 300) });
+map.on("dblclick zoomstart movestart", () => clearTimeout(leaving));
 
 // ---- Heights, from the same terrain data as Snow Stake's shading: a picture whose colors are meters
 const grounds = new Map();
@@ -194,7 +205,7 @@ function naming(focus) {
 }
 function show() {
   const box = $("plan"); box.hidden = !planning(); findRisks(); if (!planning()) return; const n = route.points.length, was = $("planmore")?.scrollTop ?? 0;
-  if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
+  if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : book.routes.length ? "Click a route on the map to open it, or draw or import another." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
   const { up, down } = P.climb(list.map(s => s.h));
   const how = el("div", { className: "how" }, timer("Start", route.start, v => reset({ start: v })), picker("By", P.TYPES, route.type, type => reset({ type })), picker("Pace", P.PACES, route.pace, pace => reset({ pace })));
   const typing = field && document.activeElement === field ? field : null, marks = typing && [typing.selectionStart, typing.selectionEnd]; redrawing = true;
@@ -269,7 +280,7 @@ function choose(got, title) {
   $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Import a route" }), ...(got.lines.length > 1 ? [el("label", {}, `This file has ${got.lines.length} lines. Route: `, which)] : []), marks, el("button", { textContent: "Import", onclick: () => take(got.lines[which.value].points, check.checked ? got.marks : [], got.lines[which.value].name || title) }), " ", el("button", { textContent: "Cancel", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
 }
 function catalog() {
-  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } book.routes = book.routes.filter(q => q !== r); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else store(); catalog() } }); return el("div", { className: "kept" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
+  $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } book.routes = book.routes.filter(q => q !== r); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else { store(); paintOthers() } catalog() } }); return el("div", { className: "kept" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
     el("p", { className: "soft", textContent: "Routes are kept in this browser only." }), el("button", { textContent: "New route", onclick() { switchTo(blank()); drawing = true; paint(); show() } }), " ", el("button", { textContent: "Close", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
 }
 $("rdraw").onclick = () => { drawing = !drawing; map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rundo").onclick = () => { if (!past.length) return; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
