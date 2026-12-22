@@ -77,7 +77,8 @@ globalThis.hazard = (() => {
     const place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
     const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
     const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
-      let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; if (!p) { p = { kind, level, from: t, to: t, a: i, b: i, why: new Set(), meters: 0, ...more }; open.set(kind, p); out.push(p) }
+      let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = 0; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
+      if (!p) { p = { kind, level, from: t, to: t, a: i, b: i, why: new Set(), meters, ...more }; open.set(kind, p); out.push(p) }
       p.level = Math.max(p.level, level); p.to = t; p.meters += i === p.b ? 0 : list[i].d - list[p.b].d; p.b = i; whys.forEach(w => p.why.add(w));
     };
     for (const [i, t] of moments) {
