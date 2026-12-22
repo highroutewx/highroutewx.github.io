@@ -33,6 +33,7 @@ function draw(offered = "") {
   box.replaceChildren(head, ...(offered ? [] : [el("p", { textContent: "Keeps your routes the same on your phone and computer, without an account. They are encrypted before they leave this device." }), button("Create a sync code", () => during(async () => { say("Creating…"); await syncer.create(); note = ""; draw() }), { className: "main" })]), use, ...end);
 }
 function open(offered) { note = ""; draw(offered); if (!box.open) box.showModal() }
+$("rsync").onclick = () => open();
 function soon() { if (!syncer.code()) return; clearTimeout(timer); timer = setTimeout(() => { timer = 0; syncer.sync() }, 2500) }
 document.addEventListener("routes", soon); addEventListener("online", soon); document.addEventListener("connection", soon);
 document.addEventListener("visibilitychange", () => { if (document.hidden && !timer) return; clearTimeout(timer); timer = 0; syncer.sync() });
