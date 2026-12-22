@@ -1,8 +1,8 @@
 // The route planner: drawing, importing and saving routes, their times, and the forecast along the way. The numbers come from trails.js, trip.js and forecast.js
 "use strict";
 (() => {
-const FC = forecast, P = trip, HOUR = P.HOUR, { amount, svg, when, windRow, bandOf } = shared, planning = () => set.mode === "route";
-map.createPane("route").style.cssText = "z-index:420;pointer-events:none";
+const FC = forecast, P = trip, H = hazard, HOUR = P.HOUR, { amount, svg, when, windRow, bandOf } = shared, planning = () => set.mode === "route";
+map.createPane("risks").style.cssText = "z-index:415;pointer-events:none"; map.createPane("route").style.cssText = "z-index:420;pointer-events:none";
 
 // ---- The routes kept on this device. A route: { id, name, type, pace, start, points }. A point: { id, lat, lon, line: the way there from the point before, how: "snap" | "straight" | "file", stop, name, stay, fixed }.
 // Points are never changed, only replaced: that makes undoing simple
@@ -98,12 +98,12 @@ async function heights(list) {
 }
 
 // ---- The trip worked out: samples with heights, times, forecast
-let list = null, plan = null, weatherAt = null, turnPlan = 0, turnSky = 0, wake, skyState = "";
+let land = null, turnLand = 0, risks = null, list = null, plan = null, weatherAt = null, turnPlan = 0, turnSky = 0, wake, skyState = "";
 async function work() {
-  const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = null; trouble("heights"); return show() }
-  const next = P.samples(route.points, P.spacing(route.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
-  if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = null }
-  list = next; timing(); sky();
+  const mine = ++turnPlan; if (route.points.length < 2) { list = plan = weatherAt = land = null; trouble("heights"); return show() }
+  const next = P.samples(route.points, P.spacing(route.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))); if (!(next.at(-1).d > 0)) { list = plan = weatherAt = land = null; return show() } const same = list?.whole && list.length === next.length && next.every((s, i) => s.lat === list[i].lat && s.lon === list[i].lon);
+  if (same) { next.forEach((s, i) => { s.h = list[i].h }); next.whole = true } else { land = null; ++turnLand; if (list) show(); const got = await heights(next); if (mine !== turnPlan) return; next.forEach((s, i) => { s.h = got.h[i] }); next.whole = !got.failed; trouble("heights", got.failed ? "Some heights could not be loaded: times may be too short." : ""); weatherAt = land = null }
+  list = next; timing(); sky(); study();
 }
 function timing() { if (!list) return show(); plan = P.schedule(list, stopsOf(), route.type, route.pace, route.start); show() }
 function sky() {   // asked only while the forecast is open, and once the route has been still for a moment
@@ -111,6 +111,61 @@ function sky() {   // asked only while the forecast is open, and once the route 
   wake = setTimeout(async () => {
     try { const spots = P.places(from), got = [].concat(await fetched(FC.along(spots))); if (mine !== turnSky || from !== list && from.length !== list?.length) return; weatherAt = { asked: Date.now(), all: spots.map((s, i) => ({ d: s.d, hours: FC.readSpot(got[i], Date.now()).hours })) }; skyState = "" } catch { if (mine !== turnSky) return; skyState = "The forecast could not be loaded." } show();
   }, weatherAt ? 50 : 700);
+}
+
+// ---- What the route passes: steep slopes, ridges, trees, streams, avalanche zones and warnings. Once for a route, while its forecast is open
+const LONGEST = 200000, spotsIn = (z, all = 256 * 2 ** z) => s => trails.unit(s.lat, s.lon).map(v => v / trails.SIDE / 2 ** trails.Z * all - .5);
+async function inTurn(jobs, wide = 6) { let i = 0, bad = 0; await Promise.all(Array.from({ length: wide }, async () => { while (i < jobs.length) try { await jobs[i++]() } catch { bad++ } })); return bad }
+async function terrainOf(from) {
+  const z = from.at(-1).d > 60000 ? 12 : 13, spots = from.map(spotsIn(z)), cell = s => 40075017 * Math.cos(s.lat * Math.PI / 180) / 256 / 2 ** z, reach = 950 / cell(from[0]), need = new Set(); for (const [x, y] of spots) for (const a of [-reach, 0, reach]) for (const b of [-reach, 0, reach]) need.add(`${Math.floor((x + a) / 256)},${Math.floor((y + b) / 256)}`);
+  const at = [...need].map(k => k.split(",").map(Number)), x0 = Math.min(...at.map(t => t[0])), y0 = Math.min(...at.map(t => t[1])), w = Math.max(...at.map(t => t[0])) - x0 + 1, h = Math.max(...at.map(t => t[1])) - y0 + 1, grid = new Array(w * h).fill(null);
+  const bad = await inTurn(at.map(([x, y]) => async () => { grid[(y - y0) * w + x - x0] = await groundAt(z, x, y) })), get = (x, y) => { const a = (x >> 8) - x0, b = (y >> 8) - y0; return a < 0 || b < 0 || a >= w || b >= h ? null : grid[b * w + a]?.[(y & 255) * 256 + (x & 255)] ?? null };
+  const out = []; for (let i = 0; i < from.length; i++) { out.push(H.ground(get, ...spots[i], cell(from[i]))); if (i % 300 === 299) await new Promise(r => setTimeout(r)) } return { out, bad };
+}
+// Trees: land cover at 10 m from satellite pictures. The share of trees within 90 m
+async function treesOf(from) {
+  const R = 6378137, merc = s => [s.lon * Math.PI / 180 * R, Math.log(Math.tan(Math.PI / 4 + s.lat * Math.PI / 360)) * R], all = from.map(merc), wide = 1 / Math.cos(from[0].lat * Math.PI / 180), xs = all.map(p => p[0]), ys = all.map(p => p[1]), low = (a, b) => Math.min(a, b), high = (a, b) => Math.max(a, b), pad = 150 * wide, box = [xs.reduce(low) - pad, ys.reduce(low) - pad, xs.reduce(high) + pad, ys.reduce(high) + pad], one = Math.max(12 * wide, (box[2] - box[0]) / 2400, (box[3] - box[1]) / 2400), size = [0, 1].map(k => Math.ceil((box[k + 2] - box[k]) / one)); box[2] = box[0] + size[0] * one; box[1] = box[3] - size[1] * one;
+  const { image: { data } } = await pixels("https://ic.imagery1.arcgis.com/arcgis/rest/services/Sentinel2_10m_LandCover/ImageServer/exportImage?" + new URLSearchParams({ bbox: box.join(), bboxSR: 3857, imageSR: 3857, size: size.join(), format: "png", interpolation: "RSP_NearestNeighbor", renderingRule: '{"rasterFunction":"None"}', f: "image" })), n = Math.max(1, Math.round(90 * wide / one));
+  return all.map(([x, y]) => { const cx = Math.floor((x - box[0]) / one), cy = Math.floor((box[3] - y) / one); let known = 0, trees = 0; for (let j = -n; j <= n; j++) for (let i = -n; i <= n; i++) { if (i * i + j * j > n * n || cx + i < 0 || cy + j < 0 || cx + i >= size[0] || cy + j >= size[1]) continue; const v = data[((cy + j) * size[0] + cx + i) * 4]; if (!v || v === 10) continue; known++; if (v === 2) trees++ } return known ? 1 - trees / known : null });
+}
+async function streamsOf(from) {   // whether a stream or river runs within 30 m
+  const Z = 13, S = trails.SIDE, big = S * 2 ** (trails.Z - Z), spots = from.map(s => trails.unit(s.lat, s.lon)), one = 40075017 * Math.cos(from[0].lat * Math.PI / 180) / S / 2 ** trails.Z, near = 30 / one, need = new Set(spots.map(([x, y]) => `${Math.floor(x / big)},${Math.floor(y / big)}`)), cells = new Map(), side = 256;
+  const bad = await inTurn([...need].map(k => async () => { const [x, y] = k.split(",").map(Number), r = await fetch((await address()).replace("{z}", Z).replace("{x}", x).replace("{y}", y), { signal: AbortSignal.timeout(25000) }); if (r.status === 404 || r.status === 204) return; if (!r.ok) throw Error(r.status); for (const q of trails.read(await r.arrayBuffer(), x, y, Z)) for (let i = 0; i + 3 < q.length; i += 2) { const s = q.slice(i, i + 4); for (let a = Math.floor((Math.min(s[0], s[2]) - near) / side); a <= (Math.max(s[0], s[2]) + near) / side; a++) for (let b = Math.floor((Math.min(s[1], s[3]) - near) / side); b <= (Math.max(s[1], s[3]) + near) / side; b++) { const c = a + "," + b; cells.has(c) ? cells.get(c).push(s) : cells.set(c, [s]) } } }), 4);
+  return { bad, out: spots.map(([x, y]) => (cells.get(`${Math.floor(x / side)},${Math.floor(y / side)}`) ?? []).some(([ax, ay, bx, by]) => { const dx = bx - ax, dy = by - ay, t = Math.min(1, Math.max(0, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(ax + t * dx - x, ay + t * dy - y) <= near })) };
+}
+async function warningsOf(from) {
+  let bad = 0; const ask = async ({ lat, lon }) => { const url = W.atPoint(lat, lon), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { if (/out of bounds/.test((await r.json()).detail)) return []; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) }), got = await Promise.allSettled([us, ...(lat > 41.5 ? [fetched(url.canada).then(a => W.readCanada(a))] : [])]); bad += got.filter(g => g.status === "rejected").length; return got.flatMap(g => g.value ?? []) };
+  const spots = P.places(from, 8), all = (await Promise.all(spots.map(ask))).flat(), kept = new Map(all.map(w => [[w.title, w.from, w.until, w.text].join("|"), w])); return { list: W.sorted([...kept.values()]), bad };
+}
+async function avalanchesOf(from) {
+  const zones = await shared.zones(), used = [], out = from.map(s => { const z = H.zoneAt(zones, s.lat, s.lon); if (!z) return -1; const i = used.indexOf(z); return i < 0 ? used.push(z) - 1 : i }); return { used, out, bulletins: await Promise.all(used.map(shared.bulletin)) };
+}
+async function study() {
+  if (!more || !list || !planning() || land && Date.now() - land.at < 30 * MINUTE) return; const mine = ++turnLand, from = list; if (from.at(-1).d > LONGEST) { land = { at: Date.now(), long: true }; return show() }
+  land = { at: Date.now(), loading: true }; const [t, trees, water, avy, warned] = await Promise.allSettled([terrainOf(from), treesOf(from), streamsOf(from), avalanchesOf(from), warningsOf(from)]); if (mine !== turnLand) return;
+  const failed = [(t.reason || t.value.bad) && "terrain", trees.reason && "tree cover", (water.reason || water.value.bad) && "streams", (avy.reason || avy.value.used.some(z => z.missed)) && "avalanche forecasts", (warned.reason || warned.value.bad) && "warnings"].filter(Boolean);
+  land = { at: failed.length ? Date.now() - 28 * MINUTE : Date.now(), failed, zones: avy.value?.used ?? [], bulletins: avy.value?.bulletins ?? [], warned: warned.value?.list ?? [], facts: from.map((_, i) => ({ steep: [], on: false, ridge: false, canyon: false, ...t.value?.out[i], open: trees.value?.[i] ?? null, water: !!water.value?.out[i], zone: avy.value?.out[i] ?? -1 })) }; show();
+}
+const winter = t => { const m = new Date(t).getMonth(); return m > 9 || m < 5 };
+function findRisks() { risks = more && planning() && land?.facts && weatherAt && plan && land.facts.length === list?.length && plan.start > Date.now() - HOUR ? H.periods(list, plan, weatherAt.all, land.facts, land.bulletins, winter, P.weather) : null; paintRisks() }
+let risky = []; const riskPen = L.svg({ pane: "risks", padding: .4 });
+function paintRisks() {   // bands beside the route line, one color for each kind
+  risky.forEach(l => l.remove()); risky = []; if (!risks) return; const kinds = ["unknown", "avalanche", "flood", "blizzard", "storm"].filter(k => risks.some(r => r.kind === k));
+  kinds.forEach((k, i) => { const part = risks.filter(r => r.kind === k).map(r => list.slice(Math.max(0, r.a - (r.a === r.b)), r.b + 2).map(s => [s.lat, s.lon])).filter(p => p.length > 1); if (part.length) risky.push(L.polyline(part, { renderer: riskPen, interactive: false, color: H.KINDS[k][1], weight: 9 + (kinds.length - i) * 5, opacity: .9, lineCap: "butt", lineJoin: "round", ...(k === "unknown" ? { dashArray: "5 5" } : {}) }).addTo(map)) });
+}
+const spanOf = r => { const same = new Date(r.from).toDateString() === new Date(r.to).toDateString(), t = v => new Date(v).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); return r.to - r.from < 60e3 ? clockOf(r.from) : `${clockOf(r.from)} to ${same ? t(r.to) : clockOf(r.to)}` };
+function hazards() {   // in words, above the chart
+  const out = [], note = (t, cls = "soft") => out.push(el("p", { className: cls, textContent: t })); if (land?.long) { note("Hazards are worked out for routes up to 200 km (124 miles)."); return out } if (!land || land.loading) { note("Working out hazards…"); return out } if (!risks) return out;
+  const during = land.warned.filter(w => (w.until === null || w.until > plan.start) && (w.from === null || w.from < plan.end)); for (const w of during) { const d = el("details", { className: "alert" }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.until ? `Until ${clockOf(w.until)}. ` : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t }))); d.style.setProperty("--c", ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"][w.hard]); out.push(d) }
+  const groups = new Map(); for (const r of risks) { const k = r.kind + (r.day ?? "") + (r.by ?? ""); groups.has(k) ? groups.get(k).push(r) : groups.set(k, [r]) }
+  for (const rs of [...groups.values()].sort((a, b) => (a[0].kind === "unknown") - (b[0].kind === "unknown"))) {
+    const { kind, day, by } = rs[0], level = Math.max(...rs.map(r => r.level)), why = [...new Set(rs.flatMap(r => [...r.why]))].join(" and "), meters = rs.reduce((a, r) => a + r.meters, 0), times = rs.slice(0, 3).map(spanOf).join("; ") + (rs.length > 3 ? `; ${rs.length - 3} more` : ""), dot = el("i"); dot.style.background = H.KINDS[kind][1];
+    const title = kind === "avalanche" ? `Exposed to forecast avalanche danger: ${level} ${H.DANGER[level][0]}` : kind === "unknown" ? "No avalanche forecast for this time" : kind === "storm" ? level > 1 ? "High chance of lightning" : "Lightning possible" : kind === "blizzard" ? level > 1 ? "Blizzard conditions" : "Wind and snow" : level > 1 ? "Heavy rain: flood danger" : "Flooding possible";
+    out.push(el("button", { className: "risk", title: "Show on the map", onclick() { const b = L.latLngBounds(rs.flatMap(r => list.slice(r.a, r.b + 1).map(s => [s.lat, s.lon]))); map.fitBounds(b, { ...room(), maxZoom: 15 }) } }, dot, el("span", {}, el("b", { textContent: title }), `${meters >= 80 ? `, ${far(meters)}` : ""} ${why}. ${times}.${kind === "avalanche" ? ` ${day ? "Next day's danger level only" : `Today's forecast${rs.some(r => r.names?.length) ? `: ${[...new Set(rs.flatMap(r => r.names))].join(", ")}` : ""}`} (${by}).` : ""}`)));
+  }
+  if (!risks.length && !during.length) note("No hazard periods found.");
+  const p = el("p", { className: "soft" }, "Unmarked parts are not necessarily safe."), links = [...new Map(land.zones.map(z => [z.link, z])).values()], twice = z => links.filter(o => o.by === z.by).length > 1; if (land.facts.some(f => f.steep.length) && winter(plan.start)) { p.append(" Read the avalanche forecast: "); if (!links.length) links.push(list[0].lat > 49 ? { link: "https://avalanche.ca/", name: "Avalanche Canada" } : { link: "https://avalanche.org/", name: "avalanche.org" }); links.forEach((z, i) => p.append(i ? ", " : "", el("a", { href: z.link, target: "_blank", rel: "noopener", textContent: z.by && !twice(z) ? z.by : z.name }))); p.append(".") } out.push(p);
+  if (land.failed.length) out.push(el("p", { className: "wx", textContent: `Some hazards may be missing: ${land.failed.join(", ")} could not be loaded.` })); if (!FC.total(P.hours(list, plan, weatherAt.all).filter(Boolean), 1).whole || P.hours(list, plan, weatherAt.all).some(h => !h || h.storm === null)) note("The lightning forecast ends after about 8 days: later parts are not checked for it."); return out;
 }
 
 // ---- The panel
@@ -121,11 +176,11 @@ const timer = (name, t, then) => { const i = el("input", { type: "datetime-local
 const reset = props => { route = { ...route, ...props }; store(); timing(); sky() };
 function sorry(text) { trouble("times", text); show(); setTimeout(() => trouble("times"), 6000) }
 function show() {
-  const box = $("plan"); box.hidden = !planning(); if (!planning()) return; const n = route.points.length, was = $("planmore")?.scrollTop ?? 0;
+  const box = $("plan"); box.hidden = !planning(); findRisks(); if (!planning()) return; const n = route.points.length, was = $("planmore")?.scrollTop ?? 0;
   if (n < 2 || !plan) { box.replaceChildren(el("div", { className: "soft", textContent: n === 0 ? drawing ? "Tap the map where the route starts." : "Draw a route on the map, or import one from a GPX, KML or GeoJSON file." : n === 1 ? drawing ? "Now tap where it goes next." : "Tap Draw to go on with the route." : "Working out the route…" })); return low() }
   const { up, down } = P.climb(list.map(s => s.h)), name = el("input", { className: "name", value: route.name, placeholder: "Name this route", ariaLabel: "Name of the route", maxLength: 80, onchange: () => { route = { ...route, name: name.value.trim() }; store() } });
   const how = el("div", { className: "how" }, timer("Start", route.start, v => reset({ start: v })), picker("By", P.TYPES, route.type, type => reset({ type })), picker("Pace", P.PACES, route.pace, pace => reset({ pace })));
-  box.replaceChildren(el("div", { className: "top" }, name, el("button", { textContent: more ? "Less" : "Times, forecast", ariaExpanded: more, onclick() { more = !more; show(); sky(); fit() } })), el("div", { className: "sums", textContent: `${far(list.at(-1).d)}, ${list.some(s => s.h !== null) ? `up ${high(up)}, down ${high(down)}, ` : ""}${lasts((plan.end - plan.start) / 60e3)}` }));
+  box.replaceChildren(el("div", { className: "top" }, name, el("button", { textContent: more ? "Less" : "Times, forecast", ariaExpanded: more, onclick() { more = !more; show(); sky(); study(); fit() } })), el("div", { className: "sums", textContent: `${far(list.at(-1).d)}, ${list.some(s => s.h !== null) ? `up ${high(up)}, down ${high(down)}, ` : ""}${lasts((plan.end - plan.start) / 60e3)}` }));
   if (!more) box.append(how); else { const m = el("div", { id: "planmore" }, how, ...details()); box.append(m); m.scrollTop = was } low();
 }
 function details() {
@@ -135,7 +190,7 @@ function details() {
   else if (!known.length) out.push(el("p", { className: "wx", textContent: "The forecast covers 15 days: this trip starts later." }));
   else {
     const t = known.map(h => h.temp).filter(v => v !== null), all = FC.total(known, known.length), gust = Math.max(...known.map(h => h.gust ?? h.wind ?? 0)), storm = known.map(h => h.storm).filter(v => v !== null), worst = known.reduce((a, h) => (h.gust ?? 0) > (a.gust ?? 0) ? h : a);
-    out.push(el("p", { className: "wx" }, el("b", { textContent: "On the way: " }), `${u.temp(Math.min(...t))} to ${u.temp(Math.max(...t))}, gusts to ${u.wind(gust)} ${u.speed}${gust ? ` (${clockOf(worst.t)})` : ""}, snow ${amount(all.snow, true)}, rain or mix ${amount(all.rain, false)}, lightning ${storm.length ? `${Math.round(Math.max(...storm))}%${storm.length < known.length ? " while covered" : ""}` : "not covered"}.${known.length < hrs.length ? " The forecast ends before the trip does." : ""}`), chart(hrs, u));
+    out.push(el("p", { className: "wx" }, el("b", { textContent: "On the way: " }), `${u.temp(Math.min(...t))} to ${u.temp(Math.max(...t))}, gusts to ${u.wind(gust)} ${u.speed}${gust ? ` (${clockOf(worst.t)})` : ""}, snow ${amount(all.snow, true)}, rain or mix ${amount(all.rain, false)}, lightning ${storm.length ? `${Math.round(Math.max(...storm))}%${storm.length < known.length ? " while covered" : ""}` : "not covered"}.${known.length < hrs.length ? " The forecast ends before the trip does." : ""}`), ...hazards(), chart(hrs, u));
   }
   const stops = stopsOf(); stops.forEach((p, n) => {
     const s = plan.stops[n], last = n === stops.length - 1, w = weatherAt && !late ? P.weather(weatherAt.all, list[s.i].d, s.arrive) : null, before = plan.stops[n - 1];
@@ -150,7 +205,8 @@ function chart(hrs, u) {   // height, rain and snow, temperature, wind and light
   const text = (a, b, words, anchor = "end") => svg("text", { x: a, y: b, "text-anchor": anchor }, words), rule = y => svg("line", { x1: left, x2: wide - right, y1: y, y2: y, class: "grid" }), path = (pts, y, cls) => { let d = "", open = false; for (const [t, v] of pts) { if (v === null) { open = false; continue } d += `${open ? "L" : "M"}${x(t).toFixed(1)} ${y(v).toFixed(1)}`; open = true } return svg("path", { d, class: cls }) };
   const n = 120, steps = Array.from({ length: n + 1 }, (_, i) => { const t = from + (to - from) * i / n, p = P.where(list, plan, t); return { t, p, w: P.weather(weatherAt.all, p.d, t) } }); let top = 14; const tall = 38, gap = 24, strips = [];
   const strip = (name, make) => { box.append(text(0, top - (/^Wind/.test(name) ? 40 : 6), name, "start"), rule(top), rule(top + tall)); make(top); strips.push(top); top += tall + gap }, scaled = (values, least, zero) => { const v = values.filter(q => q !== null); let lo = zero ? 0 : Math.min(...v), hi = Math.max(...v); if (hi - lo < least) hi = lo + least; const y0 = top; box.append(text(left - 4, y0 + 7, Math.round(hi).toLocaleString()), text(left - 4, y0 + tall, Math.round(lo).toLocaleString())); return v => y0 + tall - (v - lo) / (hi - lo) * tall };
-  for (const s of plan.stops) if (s.leave > s.arrive) box.append(svg("rect", { x: x(s.arrive), y: 14, width: Math.max(1, x(s.leave) - x(s.arrive)), height: 5 * tall + 4 * gap + 34, class: "rest" }));
+  for (const s of plan.stops) if (s.leave > s.arrive) box.append(svg("rect", { x: x(s.arrive), y: 14, width: Math.max(1, x(s.leave) - x(s.arrive)), height: (risks?.length ? 6 : 5) * tall + (risks?.length ? 5 : 4) * gap + 34, class: "rest" }));
+  if (risks?.length) strip("Hazards", y0 => { const kinds = Object.keys(H.KINDS).filter(k => risks.some(r => r.kind === k)), deep = tall / kinds.length; for (const r of risks) { const a = x(r.from), k = kinds.indexOf(r.kind); box.append(svg("rect", { x: a, y: y0 + k * deep + 1, width: Math.max(2, x(Math.min(to, r.to)) - a), height: Math.min(9, deep - 2), rx: 2, fill: H.KINDS[r.kind][1], opacity: r.kind === "unknown" ? .6 : 1 })) } });
   if (list.some(s => s.h !== null)) strip(`Height, ${set.metric ? "m" : "ft"}`, y0 => { const c = v => v === null ? null : set.metric ? v : v * 3.28084, y = scaled(steps.map(s => c(s.p.h)), set.metric ? 100 : 300), line = steps.filter(s => s.p.h !== null).map(s => `${x(s.t).toFixed(1)} ${y(c(s.p.h)).toFixed(1)}`); box.append(svg("path", { d: `M${x(from)} ${y0 + tall}L${line.join("L")}L${x(to)} ${y0 + tall}Z`, class: "rise" })) });
   const group = long <= 30 ? 1 : long <= 90 ? 3 : 6, bars = []; for (let i = 0; i < hrs.length; i += group) { const some = hrs.slice(i, i + group).filter(Boolean); if (some.length) bars.push({ t: some[0].t, end: some.at(-1).end, water: some.reduce((a, h) => a + h.water, 0), snow: some.reduce((a, h) => a + h.snow, 0), kind: some.reduce((a, h) => h.water > a.water ? h : a).kind }) }
   strip(`Water per ${group} h, ${set.metric ? "mm" : "in"}`, y0 => { const most = Math.max(...bars.map(b => b.water), set.metric ? 1 : 1.27); box.append(text(left - 4, y0 + 7, String(set.metric ? +most.toFixed(1) : +(most / 25.4).toFixed(2))), text(left - 4, y0 + tall, "0")); for (const b of bars) if (b.water >= .05) { const h = b.water / most * tall, a = x(b.t), z = x(b.end); box.append(svg("rect", { x: a + .4, y: y0 + tall - h, width: Math.max(1, z - a - .8), height: h, fill: `rgb(${W.SHADES[FC.KINDS[b.kind]][b.kind ? 5 : 2]})` })) } });
@@ -163,7 +219,7 @@ function chart(hrs, u) {   // height, rain and snow, temperature, wind and light
   box.onpointermove = box.onpointerdown = e => {
     const r = box.getBoundingClientRect(), t = Math.min(to, Math.max(from, from + ((e.clientX - r.left) / r.width * wide - left) / (wide - left - right) * (to - from))), p = P.where(list, plan, t), w = P.weather(weatherAt.all, p.d, t); mark.setAttribute("x1", x(t)); mark.setAttribute("x2", x(t)); mark.setAttribute("visibility", "visible");
     here ??= L.marker([0, 0], { interactive: false, keyboard: false, zIndexOffset: 900, icon: L.divIcon({ className: "pin", html: '<div class="here"></div>' }) }); here.setLatLng([p.lat, p.lon]).addTo(map);
-    read.textContent = `${clockOf(t)}, ${far(p.d)}${p.h === null ? "" : `, ${high(p.h)}`}${p.still ? ", at a stop" : ""}: ${w ? `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind ?? 0)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}${w.water >= .05 ? `, ${w.kind === 2 ? `snow ${amount(w.snow, true)}` : `${["rain", "mix", "", "freezing rain"][w.kind]} ${amount(w.water, false)}`} an hour` : ""}${w.storm === null ? "" : `, lightning ${Math.round(w.storm)}%`}` : "past the forecast"}`;
+    read.textContent = `${clockOf(t)}, ${far(p.d)}${p.h === null ? "" : `, ${high(p.h)}`}${p.still ? ", at a stop" : ""}: ${w ? `${u.temp(w.temp)}, ${(FC.WORDS[w.code] ?? "").toLowerCase()}, wind ${w.from === null ? "" : W.compass(w.from) + " "}${u.wind(w.wind ?? 0)}${w.gust ? `, gusts ${u.wind(w.gust)}` : ""} ${u.speed}${w.water >= .05 ? `, ${w.kind === 2 ? `snow ${amount(w.snow, true)}` : `${["rain", "mix", "", "freezing rain"][w.kind]} ${amount(w.water, false)}`} an hour` : ""}${w.storm === null ? "" : `, lightning ${Math.round(w.storm)}%`}` : "past the forecast"}${(risks ?? []).filter(r => t >= r.from - 1 && t <= r.to + 1).map(r => `. ${H.KINDS[r.kind][0]}${r.kind === "avalanche" ? " danger " + r.level : ""}`).join("")}`;
   };
   read.textContent = "Touch the chart to see where you are then, and the weather there."; return el("div", { className: "plot" }, box, read);
 }
@@ -185,8 +241,9 @@ function take(line, marks, name) {
   const end = line.at(-1); points.push({ id: newId(), lat: end[0], lon: end[1], line: [from, ...line.slice(i + 1)], how: "file", name: nearLine(line, marks).findLast(m => whole - m.d < 30)?.name.slice(0, 60) ?? "" });
   switchTo({ ...blank(), name: name.slice(0, 80), points });
 }
-function switchTo(next) { route = next; past = []; drawing = false; list = plan = weatherAt = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
-function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...(innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [$("low").offsetWidth + 40, 90], paddingBottomRight: [80, 40] }), maxZoom: 15 }) }
+function switchTo(next) { route = next; past = []; drawing = false; list = plan = weatherAt = land = null; trouble("snap"); store(); paint(); work(); fit(); $("book").close(); resume() }
+const room = () => innerWidth < 761 ? { paddingTopLeft: [26, 126], paddingBottomRight: [62, $("low").offsetHeight + 34] } : { paddingTopLeft: [$("low").offsetWidth + 40, 90], paddingBottomRight: [80, 40] };
+function fit() { if (route.points.length > 1) map.fitBounds(L.latLngBounds(route.points.flatMap(p => p.line ?? [at(p)])), { ...room(), maxZoom: 15 }) }
 function choose(got, title) {
   if (got.lines.length === 1 && !nearLine(got.lines[0].points, got.marks).length) return take(got.lines[0].points, [], got.lines[0].name || title);
   const which = el("select", { ariaLabel: "Line to import" }, ...got.lines.map((l, i) => el("option", { value: i, textContent: `${l.name || `Line ${i + 1}`}, ${far(P.long(l.points))}` }))), check = el("input", { type: "checkbox", checked: true }), words = el("span"), marks = el("label", {}, check, " ", words), count = () => { const n = nearLine(got.lines[which.value].points, got.marks).length; marks.hidden = !n; words.textContent = `Make the ${n === 1 ? "marker" : `${n} markers`} along it ${n === 1 ? "a stop" : "stops"}` }; which.onchange = count; count(); check.style.cssText = "width:18px;height:18px;vertical-align:-4px";
@@ -200,6 +257,6 @@ $("rdraw").onclick = () => { drawing = !drawing; map.closePopup(); paint(); show
 $("rimport").onclick = () => $("rfile").click(); $("rfile").onchange = () => { const f = $("rfile").files[0]; $("rfile").value = ""; if (f) open(f) }; $("rlist").onclick = catalog;
 document.addEventListener("units", show);
 const CREDIT = 'Trails: <a href="https://openfreemap.org">OpenFreeMap</a> <a href="https://www.openmaptiles.org/">© OpenMapTiles</a>';
-function enter() { const on = planning(); $("routes").hidden = !on; map.attributionControl[on ? "addAttribution" : "removeAttribution"](CREDIT); if (!on) { drawing = false; here?.remove(); trouble("snap"); trouble("times"); trouble("import") } paint(); if (on && !list && route.points.length > 1) work(); else { show(); sky() } }
+function enter() { const on = planning(); $("routes").hidden = !on; map.attributionControl[on ? "addAttribution" : "removeAttribution"](CREDIT); if (!on) { drawing = false; here?.remove(); trouble("snap"); trouble("times"); trouble("import") } paint(); if (on && !list && route.points.length > 1) work(); else { show(); sky(); study() } }
 document.addEventListener("mode", enter); enter(); resume();
 })();

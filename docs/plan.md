@@ -1,6 +1,6 @@
 # High Route: plan
 
-Agreed in December 2026. Stages 1 to 3 built, with the sources below; stage 4 not yet.
+Agreed in December 2026. Stages 1 to 4 built, with the sources below. Canadian avalanche forecasts are only linked so far.
 
 ## Decisions
 
@@ -115,7 +115,20 @@ Everything runs in the page: no server, no account, no key.
 | Forecast on the way | Open-Meteo, up to 24 places in one request, each at the route's height; loaded only while the times and forecast are open | 15 days, lightning about 8 |
 | Saved routes | The browser's storage | Until the sync code exists |
 
-Not built: hazard periods (stage 4), sync code, trip packages.
+Not built: sync code, trip packages.
+
+### Stage 4 as built (December 22, 2026)
+
+| Part | How | Notes |
+|---|---|---|
+| Avalanche danger, US | avalanche.org's public API: `products/map-layer` for the zones (documented), `product` and `avalanche-center` for danger by elevation, problems and the names of the bands (not documented, may change: then only the highest danger shows) | No license or limits are stated; their README asks that others do not change the meaning, that ratings expire on time and that zones link to the center. Times are UTC. Forecasts past their end are not shown |
+| Avalanche danger, Canada | Only a link to avalanche.ca | Avalanche Canada's API needs an account, a key and terms that show after signing in. An address without a key also answers, but is not used until its terms are known. A key could not be kept secret in the page: it would need a Worker |
+| Steep slopes, ridges, narrow valleys | Terrain Tiles, zoom 13 (12 over 60 km) (hazard.js) | Steep: 30 to 62 degrees. Below steep slopes: one that faces the place within 900 m, seen at 22 degrees or more, without a rise between. Checked at Little Cottonwood, Tuckerman, Zion, Denver and others |
+| Open ground | Impact Observatory/Esri 10 m land cover (image service, CC BY 4.0) | Open: under 15% trees within 90 m. ESA WorldCover on AWS cannot be read from a page |
+| Streams | OpenFreeMap zoom 13, within 30 m | |
+| Warnings | The two weather services, at up to 8 places on the route | All that overlap the trip, with their text |
+
+Levels: lightning from 15% (high from 40%); blizzard from 25 kt gusts with 0.5 cm of snow an hour (35 kt and 1 cm); flood from 7.5 mm in an hour or 25 mm in 6 hours (20 and 50), in narrow valleys from 4 and 12 mm or a 30% chance of storms. Bands by tree line have no heights: there the highest danger that fits the slope counts. Routes to 200 km. "No avalanche forecast" is marked from November to May.
 
 ## Storage and servers
 

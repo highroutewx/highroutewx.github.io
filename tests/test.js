@@ -113,4 +113,31 @@ for (const f of ["trails.js", "trip.js"]) (0, eval)(fs.readFileSync(path.join(__
 }
 { const px = new Uint8ClampedArray(8); F.paint("wind", [Float32Array.of(0, 30), null], px, W.SHADES, 1); assert(px[3] < 80 && px[7] === 255) }   // calm air barely tints the map
 for (let f = -80; f < -20; f += 10) assert(F.warm(f + 10)[0] < F.warm(f)[0] - 5);   // very cold air keeps its differences down to -80 degrees F
+
+// ---- Hazards: avalanche zones and forecasts, terrain with known slopes, and periods of danger
+(0, eval)(fs.readFileSync(path.join(__dirname, "../hazard.js"), "utf8"));
+{
+  const Z = hazard, T = Date.UTC(2026, 11, 22, 12), H = 36e5, square = (x, y, s) => [[x, y], [x + s, y], [x + s, y + s], [x, y + s], [x, y]];
+  const geo = { features: [{ id: 7, properties: { name: "East", center: "A Center", center_id: "AC", danger_level: 3, start_date: "2026-12-22T02:00:00", end_date: "2026-12-23T02:00:00", link: "javascript:alert(1)", travel_advice: "x" }, geometry: { type: "MultiPolygon", coordinates: [[square(-121, 47, 1), square(-120.6, 47.4, .2)]] } }, { id: 8, properties: { name: "West", center_id: "AC", danger_level: -1 }, geometry: { type: "Polygon", coordinates: [square(-123, 47, 1)] } }] };
+  const zones = Z.zones(geo), z = zones[0]; same([z.link, z.level, zones[1].level, z.until], ["https://avalanche.org/", 3, 0, Date.UTC(2026, 11, 23, 2)]); same([Z.zoneAt(zones, 47.1, -120.9)?.id, Z.zoneAt(zones, 47.5, -120.5), Z.zoneAt(zones, 47.5, -122.5).id, Z.zoneAt(zones, 40, -100)], [7, null, 8, null]);   // a hole is outside
+  same([Z.levelAt(z, T), Z.levelAt(z, z.until + 1), Z.levelAt(zones[1], T)], [3, 0, 0]);
+  same([Z.edges({ middle: "Middle Elevations <br>5500-4500ft" }), Z.edges({ middle: "(7500-9500')" }), Z.edges({ middle: "Near Treeline" }), Z.edges(undefined)], [[4500, 5500], [7500, 9500], null, null]);
+  const p = { published_time: "2026-12-22T02:00:00+00:00", expires_time: "2026-12-23T02:00:00+00:00", danger: [{ lower: 1, middle: 2, upper: 3, valid_day: "current" }, { lower: 1, middle: 1, upper: 2, valid_day: "tomorrow" }], forecast_avalanche_problems: [{ rank: 1, name: "Wind Slab", likelihood: "likely", size: ["1", "2"], location: ["north upper", "east middle"] }] }, center = { zones: [{ id: 7, config: { elevation_band_names: { lower: "Lower <br>3000-4500ft", middle: "Middle 4500-5500ft", upper: "Upper 5500-6500ft" } } }] };
+  const b = Z.bulletin(z, p, center, T), N = 0, E = 2, S = 4, high = 1800, mid = 1500, low = 1000, at = (aspect, h, t = T) => { const m = Z.meets(b, [{ aspect, h }], t); return m && [m.level, m.names.join(), m.day] };
+  same([at(N, high), at(S, high), at(N, mid), at(E, mid), at(N, low)], [[3, "Wind Slab", 0], [0, "", 0], [0, "", 0], [2, "Wind Slab", 0], [0, "", 0]]);
+  same([at(S, high, T + 20 * H), at(S, mid, T + 20 * H), at(N, high, T + 40 * H)], [[2, "", 1], [0, "", 1], null]);   // the next day has levels only; after it there is no forecast, which is not a low danger
+  same([Z.bulletin(z, p, center, z.until + 1), Z.bulletin(zones[1], null, null, T), Z.bulletin(z, null, null, T).days[0]], [null, null, [3, 3, 3]]);
+  const unknownBands = Z.bulletin(z, p, null, T); same(Z.meets(unknownBands, [{ aspect: N, h: 100 }], T).level, 3);   // bands without heights: the highest that fits
+  // A 35 degree slope that faces east and ends on a flat at x = 100, cells of 15 m
+  const rise = Math.tan(35 * Math.PI / 180) * 15, east = x => x < 100 && x > 60 ? (100 - x) * rise : x <= 60 ? 40 * rise : 0, g = x => Z.ground(east, x, 50, 15), aspects = q => [...new Set(q.steep.map(s => s.aspect))];
+  same([g(80).on, aspects(g(80)), g(110).on, aspects(g(110)).includes(E), g(180).steep.length, g(40).steep.length], [true, [E], false, true, 0, 0]);   // on it, below it, far out on the flat, above it
+  const gentle = Z.ground(x => -x * Math.tan(20 * Math.PI / 180) * 15, 5, 5, 15); same([gentle.on, gentle.steep.length, gentle.ridge], [false, 0, false]);
+  const crest = Z.ground(x => -Math.abs(x) * 6, 0, 0, 15), gorge = Z.ground(x => Math.abs(x) * 12, 0, 0, 15); same([crest.ridge, crest.canyon, gorge.ridge, gorge.canyon], [true, false, false, true]); same(Z.ground(() => null, 0, 0, 15), null);
+  // An hour's walk of 5 km: storm in the open, none among trees, rain at a stream, snow and wind on a ridge
+  const list = Array.from({ length: 101 }, (_, i) => ({ d: i * 50, lat: 47, lon: -120, h: 1800 })), arrive = list.map((_, i) => T + i * 36e3), plan = { arrive, leave: arrive.slice(), start: T, end: arrive.at(-1) }, plainFact = { steep: [], on: false, ridge: false, canyon: false, open: 0, water: false, zone: 0 };
+  const facts = list.map((_, i) => ({ ...plainFact, ...(i < 20 ? { open: 1 } : i >= 40 && i < 50 ? { water: true } : i >= 70 && i < 80 ? { steep: [{ aspect: N, h: high }], on: true } : i >= 90 ? { ridge: true } : {}) })), hour = (t, more) => ({ t, temp: 40, wind: 10, gust: 10, from: 0, code: 3, water: 0, snow: 0, kind: 0, storm: 0, ...more }), sky = more => [{ d: 0, hours: Array.from({ length: 9 }, (_, i) => hour(T - H + i * H, more)) }], run = (more, bs = [b], winter = () => true) => Z.periods(list, plan, sky(more), facts, bs, winter, trip.weather).map(r => [r.kind, r.level, r.a, r.b]);
+  same(run({}), [["avalanche", 3, 70, 79]]); same(run({}, [null]), [["unknown", 0, 70, 79]]); same(run({}, [null], () => false), []);
+  same(run({ storm: 20 }), [["storm", 1, 0, 19], ["avalanche", 3, 70, 79], ["storm", 1, 90, 100]]); same(run({ storm: 60 })[0], ["storm", 2, 0, 19]); same(run({ storm: null }), run({}));
+  same(run({ water: 9 }).filter(r => r[0] === "flood"), [["flood", 1, 40, 49]]); same(run({ water: 9, snow: 6.3, kind: 2 }).filter(r => r[0] === "flood"), []); same(run({ gust: 40, water: 2, snow: 1.4, kind: 2 }).filter(r => r[0] === "blizzard"), [["blizzard", 2, 0, 19], ["blizzard", 2, 90, 100]]);
+}
 console.log("ok");

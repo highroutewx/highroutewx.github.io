@@ -5,7 +5,7 @@ const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.crea
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
 const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
 if (set.on.fronts === undefined) set.on.fronts = true;
-const live = k => (set.mode === "now" || k === "fronts" && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
+const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
 const keep = () => { try { localStorage.setItem("highroute", JSON.stringify(set)) } catch { } };
 const fetched = async (url, kind = "json") => { const r = await fetch(url, { signal: AbortSignal.timeout(25000) }); if (!r.ok) throw Error(r.status); return r[kind]() };
 
@@ -17,7 +17,7 @@ map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";
 // ---- What could not be loaded: said until it works again, as an empty layer looks like good weather
 const troubles = new Map();
 function trouble(what, text) { text ? troubles.set(what, text) : troubles.delete(what); $("say").textContent = [...troubles.values()].join(" "); $("say").className = [...troubles.values()].some(t => /not/.test(t)) ? "bad" : ""; low() }
-function low() { $("low").hidden = set.mode === "now" && !live("radar") && !live("lightning") && !live("recent") && !live("fronts") && !troubles.size }
+function low() { $("low").hidden = set.mode === "now" && !live("radar") && !live("lightning") && !live("recent") && !live("fronts") && !live("avalanche") && !troubles.size }
 
 // ---- Pictures of the area in view, one for each layer and time
 const view = () => { const s = map.getSize(), b = map.getPixelBounds(), at = p => map.options.crs.project(map.unproject(p)), a = at(b.getBottomLeft()), c = at(b.getTopRight()); return { box: [a.x, a.y, c.x, c.y], size: [s.x, s.y], bounds: map.getBounds() } };
@@ -97,7 +97,7 @@ const drawFronts = still("fronts", "fronts", 1, async v => {
   const sharp = Math.min(2, devicePixelRatio || 1), c = Object.assign(document.createElement("canvas"), { width: v.size[0] * sharp, height: v.size[1] * sharp }), x = c.getContext("2d"), mid = map.getCenter().lng, o = map.latLngToContainerPoint(v.bounds.getNorthWest()); x.scale(sharp, sharp);
   fronts.draw(x, chart, ([lat, lon]) => { while (lon < mid - 180) lon += 360; while (lon > mid + 180) lon -= 360; const p = map.latLngToContainerPoint([lat, lon]); return [p.x - o.x, p.y - o.y] }, v.size, v.size[0] < 500 ? .85 : 1); return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
 });
-function frontsAt(t) { frontTime = t; if (live("fronts")) charts().then(all => { if (frontTime === t && (fronts.pick(all, t)?.valid ?? null) !== frontShown) drawFronts() }).catch(() => { }) }
+function frontsAt(t) { frontTime = t; if (live("avalanche")) window.shared?.drawAvalanche?.(); if (live("fronts")) charts().then(all => { if (frontTime === t && (fronts.pick(all, t)?.valid ?? null) !== frontShown) drawFronts() }).catch(() => { }) }
 function frontKey(chart) {
   $("frontkey").hidden = !live("fronts"); if (!live("fronts")) return; const C = fronts.COLORS, line = c => { const i = swatch(c); i.style.width = "15px"; return i };
   $("frontkey").replaceChildren(el("div", { className: "key types" }, el("span", { textContent: chart === undefined ? "Loading fronts…" : chart === null ? "The fronts forecast covers 2 days only." : `Fronts ${chart.ahead ? "forecast for" : "at"} ${new Date(chart.valid).toLocaleString([], { weekday: "short", hour: "numeric" })}` }), ...(chart ? [["Cold", C.cold], ["Warm", C.warm], ["Stationary", C.cold, C.warm], ["Occluded", C.occluded], ["Trough", C.trough]].map(([name, ...c]) => el("span", {}, el("u", {}, ...c.map(line)), name)) : [])));
@@ -256,9 +256,10 @@ function onColor({ x, y }) {
   return c.getImageData(0, 0, 1, 1).data[3] > 0;
 }
 map.on("click", async e => {
-  const mine = ++tap; if (!live("warnings")) return;
-  const { lat, lng } = e.latlng.wrap(), body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" })), url = W.atPoint(lat, lng);
-  let p = onColor(e.containerPoint) ? popup(e.latlng, body) : null;
+  const mine = ++tap; if (set.mode !== "now") return;
+  const { lat, lng } = e.latlng.wrap(), avy = live("avalanche") ? shared.avalanche(lat, lng, () => p?.update()) : null; let p = null; if (!live("warnings")) { if (avy) p = popup(e.latlng, el("div", { className: "pop" }, avy), .6); return }
+  const body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" })), url = W.atPoint(lat, lng);
+  if (avy) body.prepend(avy); if (avy || onColor(e.containerPoint)) p = popup(e.latlng, body, avy ? .6 : .5);
   const us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
   const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), list = mine !== tap ? [] : W.sorted([...(a.value ?? []), ...(c.value ?? [])]), parts = [];
   if (mine !== tap) return;
@@ -268,7 +269,7 @@ map.on("click", async e => {
   }
   const failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
   if (failed.length) parts.push(el("p", { className: "soft", textContent: `${failed.join(" and ")} warnings could not be loaded. Try again.` })); else if (!list.length && !p) return; else if (!list.length) parts.push(el("p", { textContent: "No warnings at this spot." }));
-  body.replaceChildren(el("h2", { textContent: "Warnings here" }), ...parts); p ? p.update() : p = popup(e.latlng, body);
+  body.replaceChildren(...(avy ? [avy] : []), ...(avy && !list.length && !failed.length ? [] : [el("h2", { textContent: "Warnings here" })]), ...parts); p ? p.update() : p = popup(e.latlng, body);
 });
 
 // ---- Color keys
@@ -312,10 +313,10 @@ choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", () => { rad
 choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
 choice("what", [["rain", "Rain"], ["snow", "Snow"], ["hail", "Hail"]], "what", () => { longer(); recent() }); longer();
-const DRAW = { recent, radar() { if (live("radar")) { area = null; times = []; radarTimes() } else { stop(); clearShots(); old.forEach(q => q.remove()); old = []; front?.remove(); front = null; cover?.remove(); cover = null; trouble("radar") } }, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() } };
-for (const [k, textContent] of [["radar", "Radar"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent"], ["fronts", "Fronts"]]) {
-  const b = el("button", { textContent, onclick() { set.on[k] = !set.on[k]; keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "radar") $("radar").hidden = !live("radar"); low() };
-  $("layers").append(b); paint();
+const DRAW = { recent, radar() { if (live("radar")) { area = null; times = []; radarTimes() } else { stop(); clearShots(); old.forEach(q => q.remove()); old = []; front?.remove(); front = null; cover?.remove(); cover = null; trouble("radar") } }, fronts() { frontKey(); frontShown = undefined; drawFronts() }, warnings: drawWarnings, stations: drawStations, lightning() { lightKey(); drawLightning() }, avalanche() { window.shared?.drawAvalanche?.() } };
+for (const [k, textContent] of [["radar", "Radar"], ["warnings", "Warnings"], ["stations", "Stations"], ["lightning", "Lightning"], ["recent", "Recent"], ["fronts", "Fronts"], ["avalanche", innerWidth < 761 ? "Avy" : "Avalanche"]]) {
+  const b = el("button", { textContent, ...(k === "avalanche" ? { title: "Avalanche danger", ariaLabel: "Avalanche danger" } : {}), onclick() { set.on[k] = !set.on[k]; keep(); paint(); DRAW[k]() } }), paint = () => { b.setAttribute("aria-pressed", !!set.on[k]); if (k === "avalanche") $("ahavy").setAttribute("aria-pressed", !!set.on[k]); if (k === "radar") $("radar").hidden = !live("radar"); low() };
+  b.dataset.k = k; $("layers").append(b); paint();
 }
 $("in").onclick = () => map.zoomIn(); $("out").onclick = () => map.zoomOut(); $("info").onclick = () => $("about").showModal(); $("aboutclose").onclick = () => $("about").close();
 $("about").onclick = e => { if (e.target === $("about")) $("about").close() };
@@ -329,6 +330,6 @@ let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() =
 map.on("moveend resize", moved);
 base(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
 // New data, only while someone is looking
-let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); if (live("recent")) drawRecent() };
+let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - last > 2 * MINUTE) fresh(); if (document.hidden) stop() });

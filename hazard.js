@@ -1,0 +1,87 @@
+// Hazards on a route: avalanche forecasts, what the terrain is like along the way, and when the weather makes it dangerous. Nothing here touches the page
+globalThis.hazard = (() => {
+  "use strict";
+  const HOUR = 36e5, RAD = Math.PI / 180, ASPECTS = ["north", "northeast", "east", "southeast", "south", "southwest", "west", "northwest"], BANDS = ["lower", "middle", "upper"];
+  const DANGER = [["No rating", "#888888"], ["Low", "#50b848"], ["Moderate", "#fff200"], ["Considerable", "#f7941e"], ["High", "#ed1c24"], ["Extreme", "#231f20"]];   // the North American scale and its colors
+
+  // ---- Avalanche forecasts of avalanche.org: the zones with today's highest danger, and one zone's forecast in detail
+  const API = "https://api.avalanche.org/v2/public/", ZONES = API + "products/map-layer", product = z => `${API}product?type=forecast&center_id=${encodeURIComponent(z.center)}&zone_id=${encodeURIComponent(z.id)}`, centerOf = id => `${API}avalanche-center/${encodeURIComponent(id)}`;
+  const time = s => { if (!s) return null; const t = Date.parse(/Z$|[+-]\d\d:?\d\d$/.test(s) ? s : s + "Z"); return Number.isFinite(t) ? t : null };   // UTC, also where the service does not say so
+  const link = u => /^https?:\/\//.test(u ?? "") ? u : "https://avalanche.org/";
+  function zones(geo) {
+    return (geo.features ?? []).filter(f => f.geometry && f.properties).map(f => {
+      const p = f.properties, polygons = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.coordinates, all = polygons.flatMap(q => q[0]), box = [0, 1].flatMap(k => all.reduce(([a, b], c) => [Math.min(a, c[k]), Math.max(b, c[k])], [Infinity, -Infinity])), level = +p.danger_level;
+      return { id: f.id, name: p.name, center: p.center_id, by: p.center, off: !!p.off_season, level: level >= 1 && level <= 5 ? level : 0, from: time(p.start_date), until: time(p.end_date), link: link(p.link || p.center_link), advice: p.travel_advice ?? "", warned: !!p.warning?.product, polygons, box };
+    });
+  }
+  const inRing = (ring, x, y) => { let on = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ax, ay] = ring[i], [bx, by] = ring[j]; if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) on = !on } return on };
+  const zoneAt = (list, lat, lon) => list.find(({ box: [a, b, c, d], polygons }) => lon >= a && lon <= b && lat >= c && lat <= d && polygons.some(([outer, ...holes]) => inRing(outer, lon, lat) && !holes.some(h => inRing(h, lon, lat)))) ?? null;
+  const levelAt = (z, t) => z.level && (z.from === null || t >= z.from - HOUR) && (z.until === null || t < z.until) ? z.level : 0;
+  const plain = s => String(s ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&rsquo;|&#0?39;/g, "'").replace(/\s+/g, " ").trim();
+  function edges(names) {   // "7500-9500'" for the middle: where the bands meet, in feet. Bands by tree line have no heights
+    const n = (plain(names?.middle).match(/\d[\d,]{3,}/g) ?? []).map(v => +v.replace(/,/g, "")).filter(v => v >= 1000 && v < 20000); return n.length === 2 && n[0] !== n[1] ? n.sort((a, b) => a - b) : null;
+  }
+  /** A zone's forecast: { from, until, days: [today's danger, tomorrow's or null], each [lower, middle, upper]; problems; names of the bands; edges; detail: whether the center gives more than one level }, or null if there is none now */
+  function bulletin(z, p, center, now) {
+    const own = center?.zones?.find(q => q.id === z.id)?.config?.elevation_band_names, names = BANDS.map(b => plain(own?.[b]).replace(/ ?elevations?/i, "").replace(/[⇣⇡]/g, m => m === "⇡" ? "above " : "below ").replace(/(\d)['’]/g, "$1 ft").replace(/(\d)ft/g, "$1 ft") || { lower: "Below treeline", middle: "Near treeline", upper: "Above treeline" }[b]), three = d => { const v = d && BANDS.map(b => +d[b] >= 1 && +d[b] <= 5 ? +d[b] : 0); return v && v.some(Boolean) ? v : null };
+    const day = k => three(p?.danger?.find(d => d.valid_day === k)), from = time(p?.published_time) ?? z.from, until = time(p?.expires_time) ?? z.until ?? (from === null ? null : from + 24 * HOUR), today = day("current");
+    const base = { from, until, names, edges: edges(own), link: z.link, by: z.by, zone: z.name, problems: [] }; if (until === null || now >= until) return null;
+    if (!today) return levelAt(z, now) ? { ...base, days: [[z.level, z.level, z.level], null], detail: false } : null;
+    const problems = (p.forecast_avalanche_problems ?? []).slice().sort((a, b) => a.rank - b.rank).map(q => ({ name: q.name, likelihood: q.likelihood ?? "", size: (q.size ?? []).map(Number).filter(Number.isFinite), where: new Set((q.location ?? []).map(s => s.toLowerCase().trim())) }));
+    return { ...base, days: [today, day("tomorrow")], problems, detail: true };
+  }
+  const dayOf = (b, t) => t < b.until ? (t >= b.from - 12 * HOUR ? 0 : null) : t < b.until + 24 * HOUR && b.days[1] ? 1 : null;
+  /** Whether steep slopes ([{ aspect: 0 to 7, h: meters }]) are ones the forecast warns of at a time: { level, names of the problems, day }, level 0 if not, or null without a forecast for then */
+  function meets(b, steep, t) {
+    const day = b && dayOf(b, t); if (day === null || day === undefined || !b) return null; const danger = b.days[day], found = new Set(); let level = 0;
+    for (const s of steep) {
+      const feet = s.h * 3.28084, bands = b.edges ? [feet < b.edges[0] ? 0 : feet < b.edges[1] ? 1 : 2] : [0, 1, 2];
+      for (const k of bands) { if (danger[k] < 2) continue; const named = day === 0 ? b.problems.filter(p => p.where.has(`${ASPECTS[s.aspect]} ${BANDS[k]}`)) : []; if (day === 0 && b.problems.some(p => p.where.size) && !named.length) continue; level = Math.max(level, danger[k]); named.forEach(p => found.add(p.name)) }
+    }
+    return { level, names: [...found], day };
+  }
+
+  // ---- The terrain at each sample. get(x, y): height at a whole cell of the terrain data, or null; spots: the samples in cells; cell: meters in one there
+  const DIRS = Array.from({ length: 16 }, (_, i) => [Math.sin(i * 22.5 * RAD), -Math.cos(i * 22.5 * RAD), i * 22.5]);
+  const STEEP = Math.tan(30 * RAD), CLIFF = Math.tan(62 * RAD), REACH = Math.tan(22 * RAD), FAR = 900;
+  function slope(get, x, y, cell) { const a = get(x - 1, y), b = get(x + 1, y), c = get(x, y - 1), d = get(x, y + 1); if (a === null || b === null || c === null || d === null) return null; const ex = (b - a) / 2 / cell, ey = (d - c) / 2 / cell; return { tan: Math.hypot(ex, ey), faces: (Math.atan2(-ex, ey) / RAD + 360) % 360 } }
+  function ground(get, sx, sy, cell) {
+    const x = Math.round(sx), y = Math.round(sy), h = get(x, y); if (h === null) return null; const steep = new Map(), note = (faces, z) => { const aspect = Math.round(faces / 45) % 8, k = aspect + "/" + Math.round(z / 60); if (!steep.has(k)) steep.set(k, { aspect, h: z }) };
+    let on = false; for (const [i, j] of [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]]) { const s = slope(get, x + i, y + j, cell); if (s && s.tan >= STEEP && s.tan < CLIFF) { on = true; note(s.faces, get(x + i, y + j)) } }
+    const pace = Math.max(cell, 18), around = DIRS.map(() => ({})), near = (v, m) => Math.abs(v - m) <= pace / 2;
+    DIRS.forEach(([dx, dy, way], n) => {   // looking out to 900 m: slopes that could release and run down to here, without a rise in between
+      let high = -Infinity; for (let d = pace; d <= FAR; d += pace) {
+        const cx = Math.round(x + dx * d / cell), cy = Math.round(y + dy * d / cell), z = get(cx, cy); if (z === null) break; const up = (z - h) / d; if (near(d, 250)) around[n].wide ??= z - h; if (near(d, 130)) around[n].close ??= z - h;
+        if (up >= REACH && up >= high - 15 / d) { const s = slope(get, cx, cy, cell); if (s && s.tan >= STEEP && s.tan < CLIFF && Math.abs((s.faces - way + 540) % 360) <= 75) note(s.faces, z) }   // it faces this way: the direction it looks is opposite to the one looked in
+        high = Math.max(high, up);
+      }
+    });
+    let ridge = false, canyon = false; for (let n = 0; n < 8; n++) { const a = around[n], b = around[n + 8]; if (a.wide <= -45 && b.wide <= -45) ridge = true; if (a.close >= 45 && b.close >= 45) canyon = true }
+    return { steep: [...steep.values()], on, ridge, canyon };
+  }
+
+  // ---- Periods of hazard. facts per sample: { steep, on, ridge, canyon, open: share without trees or null, water: at a stream, zone: number of the avalanche zone or -1 }
+  const KINDS = { avalanche: ["Avalanche", "#ff5d52"], storm: ["Lightning", "#ffe14d"], blizzard: ["Blizzard", "#cfe8ff"], flood: ["Flood", "#4a90ff"], unknown: ["No avalanche forecast", "#a9b8b1"] };
+  const exposed = f => f && (f.ridge || f.open !== null && f.open >= .85);
+  const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
+  /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */
+  function periods(list, plan, all, facts, bulletins, snowy, weather) {
+    const moments = []; list.forEach((s, i) => { moments.push([i, plan.arrive[i]]); for (let t = plan.arrive[i] + 15 * 60e3; t < plan.leave[i]; t += 15 * 60e3) moments.push([i, t]); if (plan.leave[i] > plan.arrive[i]) moments.push([i, plan.leave[i]]) });
+    const place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
+    const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
+    const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
+      let p = open.get(kind); if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; if (!p) { p = { kind, level, from: t, to: t, a: i, b: i, why: new Set(), meters: 0, ...more }; open.set(kind, p); out.push(p) }
+      p.level = Math.max(p.level, level); p.to = t; p.meters += i === p.b ? 0 : list[i].d - list[p.b].d; p.b = i; whys.forEach(w => p.why.add(w));
+    };
+    for (const [i, t] of moments) {
+      const f = facts[i]; if (!f) continue;
+      if (f.steep.length) { const where = f.on ? "on a steep slope" : "below steep slopes", b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, f.steep, t); if (m === null) { if (snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, names: m.names, by: b.by, link: b.link }) }
+      const w = weather(all, list[i].d, t); if (!w) continue; const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
+      if (bare && (w.storm >= 15 || w.code >= 95)) put("storm", w.storm >= 40 ? 2 : 1, i, t, [where]);
+      if (bare && w.gust >= 25 && w.snow >= .5) put("blizzard", w.gust >= 35 && w.snow >= 1 ? 2 : 1, i, t, [where]);
+      if (f.water || f.canyon) { const r = rain(list[i].d, t), level = r.most >= 20 || r.sum >= 50 ? 2 : r.most >= 7.5 || r.sum >= 25 || f.canyon && (r.most >= 4 || r.sum >= 12 || w.storm >= 30) ? 1 : 0; if (level) put("flood", level, i, t, [f.canyon ? "in a narrow valley" : "at a stream"]) }
+    }
+    return out.sort((a, b) => a.from - b.from);
+  }
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, slope, ground, periods, exposed };
+})();
