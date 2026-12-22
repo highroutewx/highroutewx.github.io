@@ -61,7 +61,14 @@ globalThis.hazard = (() => {
   }
 
   // ---- Periods of hazard. facts per sample: { steep, on, ridge, canyon, open: share without trees or null, water: at a stream, zone: number of the avalanche zone or -1 }
-  const KINDS = { avalanche: ["Avalanche", "#ff5d52"], storm: ["Lightning", "#ffe14d"], blizzard: ["Blizzard", "#cfe8ff"], flood: ["Flood", "#4a90ff"], unknown: ["No avalanche forecast", "#a9b8b1"] };
+// Each kind: its name, color, and sign in a box of 16 (drawn as a line where it says so)
+  const KINDS = {
+    avalanche: ["Avalanche", "#ff5d52", "M1 4.5 12.5 14.5H1zM6.9 4.4a1.8 1.8 0 1 0 3.6 0 1.8 1.8 0 1 0-3.6 0zM11 8.6a1.6 1.6 0 1 0 3.2 0 1.6 1.6 0 1 0-3.2 0z"],
+    storm: ["Lightning", "#ffe14d", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
+    blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
+    flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
+    unknown: ["No avalanche forecast", "#a9b8b1", "M5.4 5.6A2.6 2.6 0 1 1 9 8c-.8.4-1 .9-1 1.9M8 13v.3", "line"],
+  };
   const exposed = f => f && (f.ridge || f.open !== null && f.open >= .85);
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
   /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */

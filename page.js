@@ -238,7 +238,7 @@ async function drawStations() {
     L.marker([s.lat, s.lon], { icon: L.divIcon({ className: "spot", html: `${s.wind && s.from !== null ? pointer(s.from, s.wind) : ""}<div style="--c:${warmth(s.temp)}">${u.temp(s.temp)}${s.wind ? `<span>${u.wind(s.wind)}</span>` : ""}</div>` }), title: name, alt: name }).on("click", () => station(s)).addTo(spots);
   }
 }
-const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 40), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, 40] }).setLatLng(where).setContent(body).openOn(map);
+const popup = (where, body, share = .5) => L.popup({ maxWidth: Math.min(340, innerWidth - 40), minWidth: 200, maxHeight: Math.max(180, innerHeight * share), autoPanPaddingTopLeft: [$("trip").open && innerWidth > 760 ? $("trip").offsetWidth + 24 : 12, innerWidth < 761 ? 112 : 80], autoPanPaddingBottomRight: [60, $("trip").open && innerWidth < 761 ? $("trip").offsetHeight + 30 : 40] }).setLatLng(where).setContent(body).openOn(map);
 function station(s) {
   tap++;
   const u = W.units(set.metric), rows = [], add = (a, b) => rows.push(el("dt", { textContent: a }), el("dd", { textContent: b })), title = el("h2", { textContent: s.name || s.id });
