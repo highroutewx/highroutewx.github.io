@@ -53,6 +53,7 @@ In either mode:
 | Rain, snow, mix forecasts | NBM and HRRR precipitation type | HRDPS (2.5 km, 48 h), then GDPS |
 | Wind, temperature | NBM | HRDPS, GDPS |
 | Lightning probability | NBM thunderstorm probability | HRDPS/GDPS where available |
+| Sky cover | NBM `sky`, %, to 11 days | RDPS, then GDPS `TotalCloudCover` |
 | Hail probability, convective outlooks | Storm Prediction Center outlooks (days 1–3) | No hail product; ECCC thunderstorm outlooks cover only parts of the country |
 | Radar loop | NOAA MRMS, or NOAA's ready-made map services | ECCC radar composite (GeoMet) |
 | Lightning strikes | GOES Geostationary Lightning Mapper (NOAA, on AWS open data) | Same; ECCC also has a lightning layer |
@@ -80,7 +81,7 @@ The page reads every service directly; there is no server or scheduled job of ou
 | Stations | Iowa Environmental Mesonet, per state or province | Airports from zoom 6, road stations from 7, remote (mountain, river) from 8. Public domain, credit appreciated. NOAA's own station map service was tried and left out: it had no Colorado stations |
 | Lightning | NOAA nowCOAST strike density | Every 15 minutes, US and Canada. A density, not single strikes: drawn by the page as a glow with bolts |
 
-| Satellite loop | NASA GIBS, GOES West and East GeoColor (`GOES-West_ABI_GeoColor`, `GOES-East_ABI_GeoColor`) | US and Canada; every 10 minutes with gaps, about 50 minutes behind. The satellite nearer to the middle of the view. Shares the radar's player; the radar's times lead when both are on |
+| Satellite loop | NASA GIBS, GOES West and East GeoColor (`GOES-West_ABI_GeoColor`, `GOES-East_ABI_GeoColor`) | US and Canada; every 10 minutes with gaps, about 50 minutes behind. The satellite nearer to the middle of the view. Infrared (`Band13_Clean_Infrared`) is turned from NASA's colors back into cloud top temperatures and redrawn, clear above -22 °C. Shares the radar's player; the radar's times lead when both are on |
 | Recent rain | ECCC precipitation analysis: HRDPA 2.5 km where it covers the whole view, RDPA 10 km elsewhere | 6 or 24 hours, with melted snow; US and Canada. NOAA's MRMS rainfall was left out: radar only, which misses much in mountains |
 | Recent snow | Snow Stake's published squares (`past-1day` to `past-3day`) | 24, 48 or 72 hours |
 | Recent hail | NOAA MRMS `MESH_Max_60min` and `MESH_Max_1440min`, public files on AWS, read by the page | Lower 48 states. Estimated from radar: high peaks can show false hail |

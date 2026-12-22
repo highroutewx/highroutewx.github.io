@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id), W = weather, MINUTE = 60e3;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
-const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
+const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", sky: "color", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
 if (set.on.fronts === undefined) set.on.fronts = true;
 for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;   // heights and precipitation each have a unit of their own
 const live = k => (set.mode === "now" || (k === "fronts" || k === "avalanche") && set.mode === "forecast") && set.on[k];   // shown now: nothing of this with the forecast or the route planner
@@ -158,22 +158,33 @@ function recentKey() {
 }
 
 // ---- Satellite pictures in the loop: each time shows the newest one from before it. With the radar on, the radar's times lead
+const chilled = () => set.sky === "cold";
+// Infrared, colored here. Its own detail is about 2 km, so a smaller picture is enough, and drawn larger it is smooth
+function infrared(side, v, time) {
+  const p = L.imageOverlay("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", v.bounds, { pane: "satellite", opacity: 0 }); let gone = false, url;
+  p.wanted = .85; p.on("remove", () => { gone = true; if (url) URL.revokeObjectURL(url) });
+  p.ready = (async () => {
+    const less = Math.max(1.6, 2500 / ((v.box[2] - v.box[0]) / v.size[0])), { c, x, image } = await pixels(W.satellite(side, { ...v, size: v.size.map(n => Math.max(2, Math.round(n / less))) }, time, true)); if (gone) throw Error("gone");
+    W.cloudTops(image.data, c.width); x.putImageData(image, 0, 0); const blob = await new Promise(r => c.toBlob(r)); if (gone) throw Error("gone");
+    url = URL.createObjectURL(blob); await new Promise((done, fail) => { p.once("load", done); p.once("error", () => fail(Error("picture"))); p.setUrl(url) });
+  })(); p.ready.catch(() => { }); return p.addTo(map);
+}
 const sky = { side: "", times: [], shots: new Map(), front: null, old: [], now: 0, round: 0 };
 const skyTime = t => sky.times.findLast(q => q <= t + 5 * MINUTE) ?? sky.times[0];
-function skyShot(q) { let p = sky.shots.get(q); if (!p) { p = picture(W.satellite(sky.side, area, W.iso(q)), area, "satellite", 1); sky.shots.set(q, p); const mine = sky.round; p.ready.catch(() => { if (mine === sky.round && sky.shots.get(q) === p) { p.remove(); sky.shots.delete(q) } }) } return p }
+function skyShot(q) { let p = sky.shots.get(q); if (!p) { p = chilled() ? infrared(sky.side, area, W.iso(q)) : picture(W.satellite(sky.side, area, W.iso(q)), area, "satellite", 1); sky.shots.set(q, p); const mine = sky.round; p.ready.catch(() => { if (mine === sky.round && sky.shots.get(q) === p) { p.remove(); sky.shots.delete(q) } }) } return p }
 function clearSky(all) {
   sky.round++; sky.old.forEach(p => p.remove()); sky.old = []; if (sky.front && !all) { sky.old = [sky.front]; for (const [t, p] of sky.shots) if (p === sky.front) sky.shots.delete(t) }
   sky.front = null; for (const p of sky.shots.values()) p.remove(); sky.shots = new Map();
 }
 // A time can be listed before its picture is there, which is black then. A tiny picture of the continent tells; at most 6 are looked at
-async function skyList(side) {
-  const all = W.readSpans(await fetched(W.satelliteTimes(side, Date.now()), "text")), small = { box: [-145e5, 35e5, -75e5, 75e5], size: [70, 40] };
-  for (let i = 0; i < 6 && all.length; i++) { const { image } = await pixels(W.satellite(side, small, W.iso(all.at(-1)))); if (image.data.some((v, k) => k % 4 < 3 && v > 60)) break; all.pop() }
+async function skyList(side, cold) {
+  const all = W.readSpans(await fetched(W.satelliteTimes(side, Date.now(), cold), "text")), small = { box: [-145e5, 35e5, -75e5, 75e5], size: [70, 40] };
+  for (let i = 0; i < 6 && all.length; i++) { const { image } = await pixels(W.satellite(side, small, W.iso(all.at(-1)), cold)); if (image.data.some((v, k) => k % 4 < 3 && v > 60)) break; all.pop() }
   return all;
 }
 async function skyTimes() {
-  if (!live("satellite")) return; const side = sky.side = W.side(view().box);
-  try { const all = await hold("satellite" + side, () => skyList(side)); if (side !== sky.side) return; if (!all.length) throw Error("no times"); sky.times = all; trouble("satellite", Date.now() - all.at(-1) > 150 * MINUTE ? "The satellite picture is not up to date." : "") } catch { if (side === sky.side) { sky.times = []; trouble("satellite", WHAT.satellite) } }
+  if (!live("satellite")) return; const side = sky.side = W.side(view().box), cold = chilled(), same = () => side === sky.side && cold === chilled();
+  try { const all = await hold("satellite" + side + cold, () => skyList(side, cold)); if (!same()) return; if (!all.length) throw Error("no times"); sky.times = all; trouble("satellite", Date.now() - all.at(-1) > 150 * MINUTE ? "The satellite picture is not up to date." : "") } catch { if (same()) { sky.times = []; trouble("satellite", WHAT.satellite) } }
 }
 async function showSky(t) {
   const q = skyTime(t); sky.now = q; if (!q || !area) return; const mine = sky.round, p = skyShot(q);
@@ -213,7 +224,7 @@ function redraw() {
 }
 async function radarTimes() {
   if (!looping()) return;
-  const kind = set.kind, lead = live("radar"), changed = () => kind !== set.kind || lead !== live("radar") || !looping();
+  const kind = set.kind, look = set.sky, lead = live("radar"), changed = () => kind !== set.kind || look !== set.sky || lead !== live("radar") || !looping();
   try {
     const [xml] = await Promise.all([lead ? fetched(W.times.radar(kind), "text") : null, skyTimes()]); if (changed()) return;
     const all = lead ? W.readTimes(xml) : sky.times; if (!all.length) { if (lead) throw Error("no times"); return }
@@ -325,11 +336,14 @@ function choice(id, options, key, then) {
   $(id).replaceChildren(...options.map(([value, textContent]) => el("button", { textContent, onclick() { if (set[key] === value) return; set[key] = value; paint(); keep(); then() } }))); paint();
 }
 const newRadar = () => { radarKey(); times = []; area = null; radarTimes() };
-const newUnits = () => { radarKey(); recentKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) };
+const newUnits = () => { radarKey(); skyKey(); recentKey(); drawStations(); map.closePopup(); document.dispatchEvent(new Event("units")) };
 choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", newUnits); choice("highs", [[false, "Feet"], [true, "Meters"]], "meters", newUnits); choice("falls", [[false, "Inches"], [true, "cm, mm"]], "cm", newUnits);
 choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
 choice("what", [["rain", "Rain"], ["snow", "Snow"], ["hail", "Hail"]], "what", () => { longer(); recent() }); longer();
+function skyKey() {
+  $("skylist").replaceChildren(...(chilled() ? [el("span", { textContent: "Cloud tops" }), ...[-32, -42, -52, -62, -72].map(t => el("span", {}, swatch(`rgb(${W.topColor(t).slice(0, 3).map(Math.round)})`), String(set.metric ? t : Math.round(t * 1.8 + 32)))), el("span", { textContent: set.metric ? "°C" : "°F" })] : [["#8fc0f5", "Low cloud or fog at night"], ["#f0a040", "City lights"]].map(([c, t]) => el("span", {}, swatch(c), t))));
+}
 // What the loop shows has changed: the radar, the satellite, both or neither
 function loopPanel() { $("radar").hidden = !looping(); $("kind").hidden = $("radarkey").hidden = !live("radar"); $("skykey").hidden = !live("satellite") }
 function loop() {
@@ -353,7 +367,7 @@ map.on("locationerror", () => { trouble("place", "Your location is not available
 
 let settle; const moved = () => { clearTimeout(settle); settle = setTimeout(() => { const c = map.getCenter().wrap(); set.at = [+c.lat.toFixed(4), +c.lng.toFixed(4), map.getZoom()]; keep(); redraw(); drawWarnings(); drawStations(); drawLightning(); drawFronts(); if (live("recent")) drawRecent() }, 350) };
 map.on("moveend resize", moved);
-$("skykey").replaceChildren(el("div", { className: "key types" }, ...[["#8fc0f5", "Low cloud or fog at night"], ["#f0a040", "City lights"]].map(([c, t]) => el("span", {}, swatch(c), t)))); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
+choice("look", [["color", "Color"], ["cold", "Infrared"]], "sky", () => { skyKey(); clearSky(true); times = live("radar") ? times : []; area = null; radarTimes() }); skyKey(); radarKey(); lightKey(); icon(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); frontKey(); drawFronts(); recent();
 // New data, only while someone is looking
 let last = Date.now(); const fresh = () => { last = Date.now(); radarTimes(); drawWarnings(); drawStations(); drawLightning(); if (set.mode === "now") drawFronts(); DRAW.avalanche(); if (live("recent")) drawRecent() };
 setInterval(() => { if (!document.hidden && Date.now() - last > 2.9 * MINUTE) fresh() }, 20e3);

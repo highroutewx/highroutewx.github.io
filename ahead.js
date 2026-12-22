@@ -32,7 +32,7 @@ async function canadian(kind, t, v, cells, h) {
 
 // ---- The map for one time
 let hoursAhead = [], step = 0, turnAhead = 0, shownAhead = [], runs = null, playAhead = 0, shapesOn = null; const ahead = () => set.mode === "forecast", drawn = new Map();
-const KIND_NAME = { rain: "Rain and snow", wind: "Wind", temp: "Temperature", storm: "Thunderstorms", storms: "Storm outlook", hail: "Hail outlook" }, vector = () => !!FC.OUTLOOKS[set.ahead];
+const KIND_NAME = { rain: "Rain and snow", wind: "Wind", temp: "Temperature", storm: "Thunderstorms", sky: "Sky cover", storms: "Storm outlook", hail: "Hail outlook" }, vector = () => !!FC.OUTLOOKS[set.ahead];
 async function numbers(kind, t, v, cells) {
   const h = FC.span(runs.run, t), boxes = Object.entries(FC.AREAS).filter(([, { box }]) => v.bounds.getWest() < box[2] && v.bounds.getEast() > box[0] && v.bounds.getSouth() < box[3] && v.bounds.getNorth() > box[1]);
   const tries = await Promise.allSettled(boxes.map(([area]) => blended(area, kind, t, cells, runs))), blends = tries.flatMap(r => r.value ?? []); let failed = tries.some(r => r.status === "rejected"), other = null;
@@ -74,7 +74,7 @@ async function drawAhead() {
   const v = view(), wait = setTimeout(() => { if (mine === turnAhead) trouble("ahead", "Loading forecast…") }, 900);
   try {
     const got = await frame(kind, t, v); if (mine !== turnAhead) return;
-    const next = [picture(await url(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7 }[kind])]; if (got.over) next.push(picture(await url(got.over), v, "arrows", 1));
+    const next = [picture(await url(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7, sky: .68 }[kind])]; if (got.over) next.push(picture(await url(got.over), v, "arrows", 1));
     await Promise.all(next.map(p => p.ready)); if (mine !== turnAhead) { next.forEach(p => p.remove()); return }
     clearAhead(); shownAhead = next; next.forEach(p => p.setOpacity(p.wanted));
     trouble("ahead", got.failed ? "Some of the forecast could not be loaded." : ""); if (got.none && !got.failed) $("ahnote").textContent = kind === "storm" ? "The thunderstorm forecast covers about 8 days." : "No forecast here for this time.";
@@ -99,7 +99,7 @@ function aheadKey() {
   const kind = set.ahead, metric = set.metric, bar = (list, unit) => el("div", { className: "key" }, ...list.map(([c, text]) => el("span", {}, swatch(c), String(text))), el("span", { textContent: unit }));
   if (vector()) return $("ahkey").replaceChildren();
   if (kind === "rain") return $("ahkey").replaceChildren(el("div", { className: "key types" }, ...[["Rain", "rain"], ["Mix", "mix"], ["Snow", "snow"], ["Freezing rain", "freezing"]].map(([name, k]) => el("span", {}, el("u", {}, ...[0, 3, 5, 8, 10, 13].map(i => swatch(`rgb(${W.SHADES[k][i]})`))), name)), el("span", { textContent: "light to heavy" })));
-  $("ahkey").replaceChildren(kind === "temp" ? bar(FC.TEMPS.map(([f, c]) => [c, metric ? Math.round((f - 32) / 1.8) : f]), metric ? "°C" : "°F") : kind === "wind" ? bar(FC.WINDS.map(([m, c]) => [c, metric ? Math.round(m * 1.609) : m]), metric ? "km/h" : "mph") : bar(FC.STORMS.map(([p, c]) => [c, p + "+"]), "% chance"));
+  $("ahkey").replaceChildren(kind === "temp" ? bar(FC.TEMPS.map(([f, c]) => [c, metric ? Math.round((f - 32) / 1.8) : f]), metric ? "°C" : "°F") : kind === "wind" ? bar(FC.WINDS.map(([m, c]) => [c, metric ? Math.round(m * 1.609) : m]), metric ? "km/h" : "mph") : kind === "sky" ? bar(FC.SKIES.map(([p, c]) => [c, p]), "% sky cover") : bar(FC.STORMS.map(([p, c]) => [c, p + "+"]), "% chance"));
 }
 async function startAhead() {
   if (!ahead()) return;
@@ -175,7 +175,7 @@ function mode() {
   for (const k in DRAW) DRAW[k](); loopPanel(); if (on) { aheadKey(); startAhead() } else { turnAhead++; stopAhead(); clearAhead(); shapesOn?.remove(); shapesOn = null } low(); document.dispatchEvent(new Event("mode"));
 }
 choice("mode", [["now", "Conditions"], ["forecast", "Forecast"], ["route", "Route"]], "mode", mode);
-choice("aheads", [["rain", "Rain, snow"], ["wind", "Wind"], ["temp", "Temp"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
+choice("aheads", [["rain", "Rain, snow"], ["wind", "Wind"], ["temp", "Temp"], ["sky", "Sky"], ["storm", "Lightning"], ["hail", "Hail"], ["storms", "Storms"]], "ahead", () => { clearAhead(); aheadKey(); drawAhead() });
 document.addEventListener("units", () => { aheadKey(); drawAhead() });
 let settleAhead; map.on("moveend resize", () => { clearTimeout(settleAhead); settleAhead = setTimeout(() => { if (ahead()) drawAhead() }, 350) });
 setInterval(() => { if (!document.hidden && ahead() && (Date.now() > (hoursAhead[0] ?? 0) || !runs)) startAhead() }, 5 * MINUTE); document.addEventListener("visibilitychange", () => { if (document.hidden) stopAhead(); else if (ahead() && Date.now() > (hoursAhead[0] ?? 0)) startAhead() });

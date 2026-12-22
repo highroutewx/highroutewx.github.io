@@ -90,9 +90,23 @@
   const times = { radar: kind => get(GEOMET, { service: "WMS", version: "1.3.0", request: "GetCapabilities", layer: RADAR[kind].layer }), lightning: get(LIGHTNING, { service: "WMS", version: "1.3.0", request: "GetCapabilities" }) };
 
   // Satellite: NOAA's GOES West and East as NASA's GeoColor, every 10 minutes; true color by day, infrared and city lights by night. The nearer one for the middle of the view
-  const GIBS = "https://gibs.earthdata.nasa.gov/", side = box => (box[0] + box[2]) / 2 / 20037508.34 * 180 < -106 ? "West" : "East", geo = s => `GOES-${s}_ABI_GeoColor`;
-  const satellite = (s, view, time) => wms(GIBS + "wms/epsg3857/best/wms.cgi", geo(s), view, { format: "image/jpeg", transparent: "false", time });
-  const satelliteTimes = (s, now) => `${GIBS}wmts/epsg3857/best/1.0.0/${geo(s)}/default/GoogleMapsCompatible_Level7/all/${iso(now - 6 * 3600e3)}--${iso(now)}.xml`;
+  const GIBS = "https://gibs.earthdata.nasa.gov/", side = box => (box[0] + box[2]) / 2 / 20037508.34 * 180 < -106 ? "West" : "East", geo = (s, cold) => `GOES-${s}_ABI_${cold ? "Band13_Clean_Infrared" : "GeoColor"}`;
+  const satellite = (s, view, time, cold) => wms(GIBS + "wms/epsg3857/best/wms.cgi", geo(s, cold), view, { format: cold ? "image/png" : "image/jpeg", transparent: String(!!cold), time });
+  const satelliteTimes = (s, now, cold) => `${GIBS}wmts/epsg3857/best/1.0.0/${geo(s, cold)}/default/GoogleMapsCompatible_Level${cold ? 6 : 7}/all/${iso(now - 6 * 3600e3)}--${iso(now)}.xml`;
+  // Infrared: NASA's colors, turned back into the temperature of the cloud tops (from -91.1 °C up, in steps of 1 and later half a degree) and drawn in shades that are not the radar's. Warmer than -22 °C stays clear, as it may be the ground
+  const CHILL = "ffffff7f007f8c0d8799198ea52696b2339dbf40a5cc4cadd959b4e566bcf272c3ff7fcbe6e6e6ccccccb1b1b19b9b9b8181816666664c4c4c3636361b1b1b0505051a00003300004d0000660000800000990000b30000cc0000e60000ff0000ff1a00ff3300ff4d00ff6600ff8000ff9900ffb300ffcc00ffe600ffff00e6ff00ccff00b3ff0099ff0080ff0066ff004dff0033ff001aff0000ff0000ea0a00d41300bf1d00aa2600953000803a006a4300554d004056002a6000156900007300007d000d7a001a8100268800338f004096004c9d0059a40066ab0073b20080b9008cc00099c700a6ce00b2d500bfdc00cce300d9ea00e6f100f2f800ffff", COLD = new Map(Array.from({ length: CHILL.length / 6 }, (_, i) => [parseInt(CHILL.slice(i * 6, i * 6 + 6), 16), i < 61 ? -91.1 + i : -30.6 + (i - 61) / 2]));
+  const TOPS = [[-22, [214, 222, 236], 0], [-32, [206, 212, 236], 90], [-42, [176, 164, 240], 170], [-52, [150, 98, 232], 215], [-62, [214, 64, 196], 235], [-72, [255, 104, 110], 245], [-85, [255, 214, 90], 255]];
+  const top = t => { let i = 0; while (i < TOPS.length - 2 && t < TOPS[i + 1][0]) i++; const [a, c, p] = TOPS[i], [b, d, q] = TOPS[i + 1], f = Math.min(1, Math.max(0, (t - a) / (b - a))); return [...c.map((v, k) => v + (d[k] - v) * f), p + (q - p) * f] };
+  // The service mixes neighboring colors of its scale, so the nearest one counts. Gray stands for warm ground and also for tops near -75 °C: it is a cold top only where it borders on dark red, its neighbor in the scale
+  const HUES = [...COLD].map(([c, t]) => [c >> 16, c >> 8 & 255, c & 255, t]).filter(([r, g, b]) => Math.max(r, g, b) - Math.min(r, g, b) > 14), known = new Map();
+  const chill = (r, g, b) => { const key = r << 16 | g << 8 | b; let t = known.get(key); if (t === undefined) { let best = 1e9; for (const [x, y, z, at] of HUES) { const d = (r - x) ** 2 + (g - y) ** 2 + (b - z) ** 2; if (d < best) { best = d; t = at } } if (known.size > 2e5) known.clear(); known.set(key, t) } return t };
+  function cloudTops(data, wide) {
+    const n = data.length / 4, temps = new Float32Array(n).fill(99), gray = i => -70.6 - data[i * 4] / 25.6, near = (i, k) => temps[i] === 98 && (cold[k] || data[k * 4] > 18 && data[k * 4] < 140 && data[k * 4 + 1] < 12 && data[k * 4 + 2] < 12 && data[k * 4 + 3] > 100), cold = new Uint8Array(n), mark = i => { temps[i] = gray(i); cold[i] = 1 };
+    for (let i = 0; i < n; i++) { const [r, g, b, a] = [data[i * 4], data[i * 4 + 1], data[i * 4 + 2], data[i * 4 + 3]]; if (a > 100) temps[i] = Math.max(r, g, b) - Math.min(r, g, b) > 14 ? Math.abs(g - b) < 22 && g > r + 8 && g > 130 ? -19 : chill(r, g, b) : 98 }
+    for (let i = 0; i < n; i++) if (temps[i] === 98 && (i % wide && near(i, i - 1) || i >= wide && near(i, i - wide))) mark(i);
+    for (let i = n - 1; i >= 0; i--) if (temps[i] === 98 && ((i + 1) % wide && near(i, i + 1) || i + wide < n && near(i, i + wide))) mark(i);
+    for (let i = 0; i < n; i++) data.set(top(temps[i]), i * 4); return data;
+  }
   // Its times are spans with gaps: "from/to/PT10M,from/to/PT10M"
   function readSpans(xml) {
     const out = new Set(); for (const span of (/<Domain>([^<]*)</.exec(xml)?.[1] ?? "").split(",")) { const [a, b = a, step = ""] = span.trim().split("/"), every = (+/PT(\d+)M/.exec(step)?.[1] || 10) * 60e3, to = Date.parse(b); for (let t = Date.parse(a); t <= to; t += every) out.add(t) } return [...out].sort((a, b) => a - b);
@@ -258,5 +272,5 @@
   const units = metric => ({ temp: f => Math.round(metric ? (f - 32) / 1.8 : f) + "°", degree: metric ? "°C" : "°F", wind: k => Math.round(k * (metric ? 1.852 : 1.15078)), speed: metric ? "km/h" : "mph", height: f => metric ? Math.round(f * .3048).toLocaleString("en") + " m" : Math.round(f).toLocaleString("en") + " ft", sees: m => metric ? +(m * 1.609).toFixed(1) + " km" : +m.toFixed(1) + " mi" });
   const compass = d => COMPASS[Math.round(d / 22.5) % 16];
 
-  root.weather = { satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
+  root.weather = { cloudTops, topColor: top, satellite, satelliteTimes, readSpans, side, radar, strength, shade, tint, squares, bolts, SHADES, uncovered, lightning, warnings, anyWarnings, rainLayers, layerTimes, rain, hailList, newestHail, readHail, hailBoxes, snow, times, readTimes, frames, iso, networks, network, readStations, skies, atPoint, readUS, readCanada, sorted, units, compass, unwrap };
 })(globalThis);

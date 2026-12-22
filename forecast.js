@@ -105,10 +105,10 @@ globalThis.forecast = (() => {
     for (let t = Math.floor((all.at(-1) ?? now) / (6 * HOUR) + 1) * 6 * HOUR; t <= run + 264 * HOUR; t += 6 * HOUR) all.push(t); return all;
   };
   const span = (run, t) => t <= run + 36 * HOUR ? 1 : 6;   // hours that a step's rain, snow and storms cover
-  const PARTS = { rain: h => ["qpf0" + h, "snowamt0" + h, "ficeac0" + h, "temp"], wind: () => ["windspd", "winddir"], temp: () => ["temp"], storm: h => ["tstm0" + h] };
+  const PARTS = { rain: h => ["qpf0" + h, "snowamt0" + h, "ficeac0" + h, "temp"], wind: () => ["windspd", "winddir"], temp: () => ["temp"], storm: h => ["tstm0" + h], sky: () => ["sky"] };
 
   // ---- Environment Canada, as plain numbers for the box in view: the 10 km model to 84 hours, then the 15 km one
-  const CANADA = { rain: h => [["RDPS_10km_PrecipType-Significant" + h + "h"], ["GDPS_15km_PrecipType-Significant" + h + "h"]], wind: () => [["RDPS_10km_WindSpeed_10m", "RDPS_10km_WindDir_10m"], ["GDPS_15km_WindSpeed_10m", "GDPS_15km_WindDir_10m"]], temp: () => [["RDPS_10km_AirTemp_2m"], ["GDPS_15km_AirTemp_2m"]], storm: () => [["RDPS-WEonG_10km_Thunderstorm-Prob"], ["GDPS-WEonG_15km_Thunderstorm-Prob"]] };
+  const CANADA = { rain: h => [["RDPS_10km_PrecipType-Significant" + h + "h"], ["GDPS_15km_PrecipType-Significant" + h + "h"]], wind: () => [["RDPS_10km_WindSpeed_10m", "RDPS_10km_WindDir_10m"], ["GDPS_15km_WindSpeed_10m", "GDPS_15km_WindDir_10m"]], temp: () => [["RDPS_10km_AirTemp_2m"], ["GDPS_15km_AirTemp_2m"]], storm: () => [["RDPS-WEonG_10km_Thunderstorm-Prob"], ["GDPS-WEonG_15km_Thunderstorm-Prob"]], sky: () => [["RDPS_10km_TotalCloudCover"], ["GDPS_15km_TotalCloudCover"]] };
   const coverage = (layer, { box }, cells, t) => {
     const cols = Math.min(cells.cols, Math.max(4, Math.ceil((box[2] - box[0]) / 12000))), rows = Math.min(cells.rows, Math.max(4, Math.ceil((box[3] - box[1]) / 12000)));
     return `${GEOMET}?service=WCS&version=2.0.1&request=GetCoverage&format=image/tiff&subsettingcrs=EPSG:3857&outputcrs=EPSG:3857&subset=x(${Math.round(box[0])},${Math.round(box[2])})&subset=y(${Math.round(box[1])},${Math.round(box[3])})&scalesize=x(${cols}),y(${rows})&coverageid=${layer}&time=${iso(t)}:00Z`;
@@ -127,11 +127,11 @@ globalThis.forecast = (() => {
   // ---- One meaning for both sources: rain is [mm in an hour, kind], wind [knots, direction it comes from], temperature °F, storms %
   const KINDS = ["rain", "mix", "snow", "freezing"];
   function kindOf(water, snow, ice, temp) { if (ice >= .01 && ice > water * .2) return 3; if (temp <= 30 || temp <= 33 && water <= .035) return 2; const share = snow > .02 ? snow / (10 * Math.max(water, .01)) : 0; return share >= .5 ? 2 : share >= .15 ? 1 : 0 }   // inches; 10 of snow for 1 of water. Small amounts of snow are rounded to none, so there the temperature decides
-  const readBlend = { rain: ([q, s, i, t], h) => [q.map(v => v * 25.4 / h), q.map((v, k) => v === v ? kindOf(v, s[k], i[k], t[k]) : NaN)], wind: a => a, temp: a => a, storm: a => a };
+  const readBlend = { rain: ([q, s, i, t], h) => [q.map(v => v * 25.4 / h), q.map((v, k) => v === v ? kindOf(v, s[k], i[k], t[k]) : NaN)], wind: a => a, temp: a => a, storm: a => a, sky: a => a };
   const CODES = [NaN, 0, 1, 3, 1, 2, NaN];   // thousands of the Canadian numbers: rain, rain and snow, freezing rain, ice pellets, snow, none
   const readCanada = {
     rain: ([a], cells, h) => { const mm = { ...a, v: a.v.map(v => v >= 1000 && v < 6000 ? v % 1000 / h : 0) }, code = spread(a, cells, true).map(v => CODES[Math.floor(v / 1000)] ?? NaN); return [spread(mm, cells), code] },
-    wind: ([s, d], cells) => [spread(s, cells).map(v => v * 1.94384), spread(d, cells, true)], temp: ([a], cells) => [spread(a, cells).map(v => v * 1.8 + 32)], storm: ([a], cells) => [spread(a, cells)],
+    wind: ([s, d], cells) => [spread(s, cells).map(v => v * 1.94384), spread(d, cells, true)], temp: ([a], cells) => [spread(a, cells).map(v => v * 1.8 + 32)], storm: ([a], cells) => [spread(a, cells)], sky: ([a], cells) => [spread(a, cells)],
   };
   function join(kind, blends, other, count) {   // the blend where it is, the Canadian model beyond, and a gradual change along the blend's edge
     const out = Array.from({ length: kind === "rain" || kind === "wind" ? 2 : 1 }, () => new Float32Array(count).fill(NaN));
@@ -148,17 +148,18 @@ globalThis.forecast = (() => {
   const TEMPS = [[-80, "#f4fbff"], [-60, "#b2d3f3"], [-40, "#6b8bd0"], [-20, "#27348f"], [0, "#2650c8"], [20, "#3f9bf4"], [32, "#58caf3"], [40, "#45dcc4"], [60, "#aee45c"], [70, "#e6e34e"], [80, "#ffc44c"], [90, "#ff9a52"], [100, "#ff6257"], [110, "#c93063"]];
   const WINDS = [[0, "#4f7fc4"], [5, "#4aa0dc"], [10, "#3fc3cf"], [15, "#45d3a0"], [20, "#86dc6c"], [25, "#d3df52"], [30, "#fbc443"], [40, "#fb8038"], [50, "#ee3f58"], [60, "#cc2f9c"], [75, "#8c3fd8"], [95, "#ecd9ff"]];   // mph, one color running into the next
   const STORMS = [[5, "#fff3b0"], [10, "#ffe14d"], [20, "#ffb02e"], [30, "#ff7a2f"], [50, "#f0305a"], [70, "#b0209a"]];
+  const SKIES = [[0, "#1c62c4"], [25, "#5594d8"], [50, "#8fb0cf"], [75, "#bcc6d0"], [100, "#eef1f4"]];   // clear blue to overcast
   const ramp = stops => { const s = stops.map(([v, c]) => [v, rgb(c)]); return v => { let i = 0; while (i < s.length - 2 && v >= s[i + 1][0]) i++; const f = Math.min(1, Math.max(0, (v - s[i][0]) / (s[i + 1][0] - s[i][0]))); return s[i][1].map((c, k) => c + (s[i + 1][1][k] - c) * f) } };
   const bands = stops => { const s = stops.map(([v, c]) => [v, rgb(c)]); return v => { let got = null; for (const [from, c] of s) if (v >= from) got = c; return got } };
   // Rain takes the radar's steps. As an hour's or six hours' average is lower than a shower's peak, it counts 2.5 times
   const STEPS = [.1, 1, 2, 4, 8, 12, 16, 24, 32, 50, 64, 100, 125, 200], pour = mm => { const v = mm * 2.5; let i = 0; while (i < 12 && v >= STEPS[i + 1]) i++; return Math.min(13, Math.max(0, i + Math.log(v / STEPS[i]) / Math.log(STEPS[i + 1] / STEPS[i]))) };
-  const level = (mm, kind) => kind === 0 ? pour(mm) : Math.min(13, Math.max(0, 13 * Math.log(mm / .04) / Math.log(300))), warm = ramp(TEMPS), windy = ramp(WINDS), stormy = bands(STORMS);
+  const level = (mm, kind) => kind === 0 ? pour(mm) : Math.min(13, Math.max(0, 13 * Math.log(mm / .04) / Math.log(300))), warm = ramp(TEMPS), windy = ramp(WINDS), cloudy = ramp(SKIES), stormy = bands(STORMS);
   const LEAST = h => h === 1 ? .1 : .04;   // mm in an hour: less is not drawn
   function paint(kind, values, data, shades, h) {
     const [a, b] = values;
     for (let i = 0; i < a.length; i++) {
       const v = a[i]; let c = null, solid = 1; if (v !== v) continue;
-      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "wind") { const mph = v * 1.15078; c = windy(mph); solid = Math.min(1, .25 + mph / 14) } else c = stormy(v);
+      if (kind === "rain") { const least = LEAST(h), k = b[i] === b[i] ? b[i] : 0; if (v >= least * .7) { const at = level(v, k), n = Math.min(12, Math.floor(at)), s = shades[KINDS[k]]; c = s[n].map((q, j) => q + (s[n + 1][j] - q) * (at - n)); solid = Math.min(1, (v - least * .7) / (least * .6)) } } else if (kind === "temp") c = warm(v); else if (kind === "sky") c = cloudy(v); else if (kind === "wind") { const mph = v * 1.15078; c = windy(mph); solid = Math.min(1, .25 + mph / 14) } else c = stormy(v);
       if (c) { data[i * 4] = c[0]; data[i * 4 + 1] = c[1]; data[i * 4 + 2] = c[2]; data[i * 4 + 3] = 255 * solid }
     }
   }
@@ -179,7 +180,7 @@ globalThis.forecast = (() => {
   const outlookAt = (shapes, lat, lon) => shapes.filter(s => covers(s.geometry, lat, lon)).sort((a, b) => b.rank - a.rank)[0] ?? null;
 
   // ---- One spot, from Open-Meteo: the blend where it reaches, then the best model there is
-  const HOURLY = ["temperature_2m", "precipitation", "rain", "showers", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "thunderstorm_probability"];
+  const HOURLY = ["temperature_2m", "precipitation", "rain", "showers", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "thunderstorm_probability", "cloud_cover"];
   const spot = (lat, lon) => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: lat.toFixed(4), longitude: lon.toFixed(4), hourly: HOURLY.join(), forecast_days: 16, models: "ncep_nbm_conus,best_match", timeformat: "unixtime", wind_speed_unit: "kn", temperature_unit: "fahrenheit" });
   /** Several places in one request, each with its own height in meters (null: the service's). The answer is a list, or one object for one place */
   const along = list => "https://api.open-meteo.com/v1/forecast?" + new URLSearchParams({ latitude: list.map(p => p.lat.toFixed(4)).join(), longitude: list.map(p => p.lon.toFixed(4)).join(), ...(list.every(p => p.h !== null) ? { elevation: list.map(p => Math.round(p.h)).join() } : {}), hourly: HOURLY.join(), forecast_days: 16, models: "ncep_nbm_conus,best_match", timeformat: "unixtime", wind_speed_unit: "kn", temperature_unit: "fahrenheit" });
@@ -190,7 +191,7 @@ globalThis.forecast = (() => {
     H.time.forEach((t, i) => {
       if (t * 1000 < now - HOUR) return; const temp = pick("temperature_2m", i); if (temp === null) return;
       const code = pick("weather_code", i), water = pick("precipitation", i) ?? 0, icy = [56, 57, 66, 67].includes(code), cold = !icy && (temp <= 30 || temp <= 33 && water < .9), snow = Math.max(pick("snowfall", i) ?? 0, cold ? water * .7 : 0), melted = Math.min(water, snow / .7);   // the service counts 7 cm of snow for 10 mm of water
-      hours.push({ t: t * 1000, temp, water, snow, code, wind: pick("wind_speed_10m", i), gust: pick("wind_gusts_10m", i), from: pick("wind_direction_10m", i), storm: pick("thunderstorm_probability", i), kind: icy ? 3 : water < .05 ? (snow > 0 ? 2 : 0) : melted / water >= .8 ? 2 : melted / water >= .2 ? 1 : 0 });
+      hours.push({ t: t * 1000, temp, water, snow, code, wind: pick("wind_speed_10m", i), gust: pick("wind_gusts_10m", i), from: pick("wind_direction_10m", i), storm: pick("thunderstorm_probability", i), sky: pick("cloud_cover", i), kind: icy ? 3 : water < .05 ? (snow > 0 ? 2 : 0) : melted / water >= .8 ? 2 : melted / water >= .2 ? 1 : 0 });
     });
     if (!hours.length) throw Error("no forecast"); return { height: a.elevation, hours };
   }
@@ -199,5 +200,5 @@ globalThis.forecast = (() => {
     const part = hours.slice(0, count), chances = part.map(h => h.storm).filter(v => v !== null), sum = k => part.reduce((a, h) => a + h[k], 0);
     return { snow: sum("snow"), rain: part.reduce((a, h) => a + Math.max(0, h.water - (h.kind === 2 ? h.water : Math.min(h.water, h.snow / .7))), 0), storm: chances.length >= part.length * .9 && part.length >= count * .9 ? Math.max(...chances) : null, whole: part.length >= count * .9 };
   }
-  return { AREAS, KINDS, TEMPS, WINDS, STORMS, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
+  return { AREAS, KINDS, TEMPS, WINDS, STORMS, SKIES, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
 })();
