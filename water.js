@@ -26,6 +26,28 @@
     out.sort((a, b) => a.d - b.d); return out.filter((c, i) => { const before = out[i - 1]; if (!before || c.d - before.d > 60 || c.name !== before.name) return true; if (c.ford) before.ford = true; if (!c.off) before.off = false; return false });   // arms of one stream
   }
 
+  /** Where the line goes over a lake or a wide river away from roads and trails, whose bridges and dams carry it: [{ start, end: meters along the line, x, y: its middle, kind, name }], from 30 m of water. Banks and islands of up to 60 m in between do not end it.
+      areas, names: trails.read's "water" and "water_name" by tile, "x,y"; side: a tile in units */
+  function waters(line, ways, areas, names, side, one) {
+    if (!Object.values(areas).some(a => a.length)) return []; const dry = sorted(ways.map(w => [w.points, w])), near = 15 / one, wide = 40 / one, out = []; let open = null;
+    const within = (rings, x, y) => { let is = false; for (const r of rings) for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) if (r[i + 1] > y !== r[j + 1] > y && x < (r[j] - r[i]) * (y - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) is = !is; return is };
+    for (let i = 1; i < line.length; i++) {
+      const [ax, ay, da] = line[i - 1], [bx, by, db] = line[i], n = Math.max(1, Math.ceil((db - da) / 10)), way = Math.atan2(by - ay, bx - ax);
+      for (let k = 0; k < n; k++) {
+        const t = (k + .5) / n, x = ax + t * (bx - ax), y = ay + t * (by - ay), tile = `${Math.floor(x / side)},${Math.floor(y / side)}`, on = areas[tile]?.find(a => within(a.rings, x, y)); if (!on) continue;
+        let way1 = false; for (const [a, b, c, d] of dry(x - wide, y - wide, x + wide, y + wide)) { const far = onto(x, y, a, b, c, d); if (far <= near || far <= wide && along(a, b, c, d, way)) { way1 = true; break } } if (way1) continue;
+        const from = da + k / n * (db - da), to = da + (k + 1) / n * (db - da); if (!open || from - open.end > 60) out.push(open = { start: from, wet: 0, kind: on.kind, name: "", all: [] });
+        open.end = to; open.wet += to - from; open.all.push([x, y]); if (on.kind === "river") open.kind = "river"; if (!open.name) open.name = names[tile]?.find(q => q.name && (q.kind === "lake" || on.kind === "ocean") && q.rings.some(r => r.some((v, m) => m % 2 === 0 && within(on.rings, v, r[m + 1]))))?.name ?? "";
+      }
+    }
+    return out.filter(o => o.wet >= 30).map(({ all, ...o }) => { const [x, y] = all[all.length >> 1]; return { ...o, x, y } });
+  }
+  /** Crossings and stretches of water in one list: a stretch takes in the streams that end in it, and has the river's line, by which its flow is found */
+  function joined(found, stretches) {
+    const of = o => found.filter(c => c.off && c.d >= o.start - 30 && c.d <= o.end + 30), taken = new Set(stretches.flatMap(of));
+    return [...found.filter(c => !taken.has(c)), ...stretches.map(o => { const c = of(o).sort((a, b) => b.river - a.river || !!b.name - !!a.name)[0], d = (o.start + o.end) / 2; return { ...(c?.river ? c : { x: o.x, y: o.y, d, name: "", ford: false, off: true, river: o.kind === "river", way: NaN }), start: o.start, end: o.end, wide: o.wet, lake: o.kind !== "river", /* a river held back by a dam can be one too */ label: o.name } })].sort((a, b) => a.d - b.d);
+  }
+
   // ---- The National Water Model's high water: near and above where a stream fills its bed, worked out for each stream. Lower 48 states
   const NWM = "https://maps.water.noaa.gov/server/rest/services/nwm/", LAYERS = ["ana_high_flow_magnitude/MapServer/0", "srf_18hr_high_water_arrival_time/MapServer/0", "mrf_nbm_10day_high_water_arrival_time/MapServer/1"], REACH = [1, 18, 240];
   const LEAST = 10;   // cubic feet a second. The model's high water of a rivulet can be a trickle
@@ -39,6 +61,7 @@
   // ---- What a stream usually carries in each month: the EPA's estimates (NHDPlus) for every stream of the lower 48 states, from the land it drains and the gauges there are
   const EPA = "https://watersgeo.epa.gov/arcgis/rest/services/NHDPlus/NHDPlus/MapServer/2/query?", MONTHS = Array.from({ length: 12 }, (_, i) => `qe_${String(i + 1).padStart(2, "0")}`);
   const LARGE = 50;   // cubic feet a second: about where a mountain stream comes to the knee and pushes hard
+  const HUGE = 500, WIDE = 50;   // not to be waded, whatever it carries today; and meters of water on the way
   const usualUrls = places => { const out = []; for (let i = 0; i < places.length; i += 60) out.push(EPA + new URLSearchParams({ geometry: JSON.stringify({ points: places.slice(i, i + 60).map(p => p.map(v => +v.toFixed(5))) }), geometryType: "esriGeometryMultipoint", inSR: 4326, outSR: 4326, distance: 150, units: "esriSRUnit_Meter", outFields: "comid,gnis_name," + MONTHS.join(), geometryPrecision: 6, f: "json" })); return out };
   function readUsual(answer) { if (!Array.isArray(answer?.features)) throw Error("unreadable"); return answer.features.filter(f => f.geometry?.paths).map(({ attributes: a, geometry }) => ({ id: String(a.comid), name: called(a.gnis_name), paths: geometry.paths, usual: MONTHS.map(m => a[m] >= 0 && a[m] !== null ? a[m] : null) })) }
   /** Which of the streams a crossing is on, the closest first: the same name within 150 m, or close by, in the same direction and without another name. The model's lines are not quite the map's */
@@ -59,14 +82,15 @@
   /** What is known of a crossing's stream: its high water and present flow (of the same stream where the sources have it), and its usual flow by month, or null */
   function known(c, reaches, streams, flows, unit, one) { const s = matched(c, streams, unit, one)[0], own = list => { const m = matched(c, list, unit, one); return s ? m.filter(r => r.id === s.id) : m }, f = own(flows)[0]; return { high: own(reaches), usual: s?.usual ?? null, now: f ? { flow: f.flow, time: f.time } : null, name: c.name || s?.name || "" } }
   /** found: [{ i: the sample there, name, ford, off, river, high, usual, now }]. "crossing": high water at any crossing, and off trails and roads a stream that carries much water at present, for a day.
-      "perhaps": off them, a stream that usually is large in that month. As hazard.periods. The model's hours and the traveler's are both rough: 3 hours around count too */
+      Also off them, a lake or river from 50 m of water, or a river that usually carries 500 cubic feet a second in that month (big), unless a gauge shows little now. "perhaps": off them, a stream that usually is large in that month. As hazard.periods. The model's hours and the traveler's are both rough: 3 hours around count too */
   function periods(found, plan, slack = 3 * HOUR) {
     return found.flatMap(c => {
-      const from = plan.arrive[c.i], to = plan.leave[c.i], on = c.high.filter(r => r.from - slack <= to && r.to + slack >= from), one = { level: 1, from, to, a: c.i, b: c.i, why: new Set(), meters: 0, name: c.name, ford: c.ford, off: c.off };
-      if (on.length) { const most = on.reduce((a, b) => b.flow > a.flow ? b : a); return [{ ...one, kind: "crossing", name: c.name || most.name, flow: most.flow, high: most.high }] } if (!c.off) return [];
-      const usual = c.usual?.[new Date(from).getMonth()] ?? null, now = c.now && Math.abs(from - c.now.time) <= 24 * HOUR ? c.now : null; if (now?.flow >= LARGE) return [{ ...one, kind: "crossing", now }];
+      const a = c.a ?? c.i, b = c.b ?? c.i, from = plan.arrive[a], to = plan.leave[b], on = c.high.filter(r => r.from - slack <= to && r.to + slack >= from), one = { level: 1, from, to, a, b, why: new Set(), meters: 0, name: c.label || c.name, ford: c.ford, off: c.off };
+      if (on.length) { const most = on.reduce((a, b) => b.flow > a.flow ? b : a); return [{ ...one, kind: "crossing", name: c.label || c.name || most.name, flow: most.flow, high: most.high }] } if (!c.off) return [];
+      const usual = c.usual?.[new Date(from).getMonth()] ?? null, now = c.now && Math.abs(from - c.now.time) <= 24 * HOUR ? c.now : null;
+      if (c.wide >= WIDE && (c.lake || usual === null || usual >= LARGE) && !(now?.flow < LARGE && !c.lake) || usual >= HUGE && !(now?.flow < LARGE)) return [{ ...one, kind: "crossing", big: true, wide: c.wide, lake: !!c.lake && !(usual >= HUGE), name: usual >= HUGE && c.name || one.name, usual, now }]; if (now?.flow >= LARGE) return [{ ...one, kind: "crossing", now }];
       return (usual === null ? c.river : usual >= LARGE) ? [{ ...one, kind: "perhaps", level: 0, usual, now }] : [];
     });
   }
-  root.water = { crossings, covered, urls, read, usualUrls, readUsual, nowUrls, readNow, gauged, known, periods, LARGE, AHEAD: 240 * HOUR };
+  root.water = { crossings, waters, joined, covered, urls, read, usualUrls, readUsual, nowUrls, readNow, gauged, known, periods, LARGE, AHEAD: 240 * HOUR };
 })(globalThis);
