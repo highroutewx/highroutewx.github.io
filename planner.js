@@ -453,6 +453,11 @@ function chart(hrs, u) {   // height, rain and snow, temperature, wind and light
   tell(on ? now : from); return el("div", { className: "plot" }, read, box);
 }
 
+// ---- The disclaimer, once on each device before the route planner is used. TERMS goes up when its text changes in substance, and it is shown again
+const TERMS = 1, caution = $("caution"), warn = () => { if (planning() && set.terms !== TERMS && !caution.open) { caution.returnValue = ""; caution.showModal(); caution.scrollTop = 0 } };
+$("cautiontext").append(...[...$("disclaimer").children].map(p => p.cloneNode(true))); $("cautionok").onclick = () => { set.terms = TERMS; keep(); caution.close() };
+caution.addEventListener("close", () => { if (set.terms !== TERMS && planning()) $("mode").querySelector("button").click() });   // closed with Escape or Back: to the conditions
+document.addEventListener("mode", warn); warn();
 // ---- Importing, and the list of routes
 const cap = 20e6;
 async function open(file) {
