@@ -65,9 +65,9 @@ function moved(id, { lat, lng: lon }) {
   if (set.snap) { if (a) find(id); if (b) find(b.id, !a) }
 }
 // Back to the start by the same way: one more point, so that Undo takes all of it back. The place to turn around becomes a stop
-let returned = null; const canReturn = () => route.points.length > 1 && P.meters(at(route.points[0]), at(route.points.at(-1))) > 30;
+let returned = null, wasDrawing = false; const canReturn = () => route.points.length > 1 && P.meters(at(route.points[0]), at(route.points.at(-1))) > 30;
 function goBack() {
-  if (!canReturn()) return; const id = route.id, turn = route.points.at(-1).id; drawing = false; map.closePopup(); paint(); show();
+  if (!canReturn()) return; const id = route.id, turn = route.points.at(-1).id; wasDrawing = drawing; drawing = false; map.closePopup(); paint(); show();
   chain = chain.then(() => {   // once the last points are on their trails
     if (route.id !== id || route.points.at(-1).id !== turn || !canReturn()) return; const rest = route.points.slice(1), start = route.points[0], line = rest.flatMap((p, i) => i ? p.line.slice(1) : p.line).reverse();
     change([...route.points.slice(0, -1), { ...route.points.at(-1), stop: true, stay: route.points.at(-1).stay ?? 0 }, { id: newId(), lat: start.lat, lon: start.lon, line, how: rest.every(p => p.how === "straight") ? "straight" : "snap" }]); returned = route.points; paint();
@@ -106,7 +106,7 @@ function paint() {
     if (rest.length) drawnLines.push(L.polyline(rest.map(p => p.line), { color: "#000", opacity: 0, weight: 22 }).on("click", e => { if (drawing) return; L.DomEvent.stop(e); linePopup(e.latlng) }).addTo(map));
     const stops = stopsOf(); for (const p of route.points) { const n = stops.indexOf(p), name = n < 0 ? "Point of the route" : p.name || label(n, stops.length), m = L.marker(at(p), { draggable: true, title: name, alt: name, zIndexOffset: n < 0 ? 0 : 500, icon: L.divIcon({ className: "pin", html: n < 0 ? "<div></div>" : `<div class="stop${gray ? " later" : ""}">${n + 1}</div>` }) }); m.on("dragend", () => moved(p.id, m.getLatLng())).on("click", () => { if (drawing && p === route.points[0] && route.points.length > 2) return add(m.getLatLng()); pointPopup(p.id) }).addTo(pins) }
   }
-  zoomByClicks(); $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rsnap").hidden = $("rback").hidden = !drawing; $("rundo").hidden = !drawing && returned !== route.points; $("rback").disabled = !canReturn(); $("rsync").hidden = drawing; $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
+  zoomByClicks(); $("rdraw").setAttribute("aria-pressed", drawing); $("rsnap").setAttribute("aria-pressed", set.snap); $("rsnap").hidden = !drawing; $("rback").hidden = !drawing && !canReturn(); $("routes").classList.toggle("drawing", drawing); $("rundo").hidden = !drawing && returned !== route.points; $("rback").disabled = !canReturn(); $("rsync").hidden = drawing; $("rundo").disabled = !past.length; $("map").style.cursor = on && drawing ? "crosshair" : "";
 }
 const label = (n, count) => n === 0 ? "Start" : n === count - 1 ? "End" : `Stop ${n + 1}`;
 function pointPopup(id) {
@@ -514,7 +514,7 @@ function catalog() {
   $("book").replaceChildren(el("h2", { id: "booktitle", textContent: "Routes" }), ...(book.routes.length ? book.routes.map(r => { const gone = el("button", { textContent: "Delete", onclick() { if (gone.textContent === "Delete") { gone.textContent = "Really delete?"; return } fresh(); book.routes = book.routes.filter(q => q.id !== r.id); document.dispatchEvent(new Event("routes")); if (r.id === route.id) { switchTo(blank()); $("book").showModal() } else { store(); paintOthers() } catalog() } }); return el("div", { className: distant(r) ? "kept trek later" : "kept trek" }, el("span", {}, r.name || "Route without a name", el("small", { textContent: `${far(r.points.reduce((s, p) => s + (p.line ? P.long(p.line) : 0), 0))}, ${when(r.start)}${distant(r) ? `, forecast from ${begins(r)}` : ""}${r.id === route.id ? ", open now" : ""}` })), el("button", { textContent: "Open", onclick: () => switchTo(r) }), el("button", { textContent: "Export", onclick: () => exporting(r.id) }), gone) }) : [el("p", { className: "soft", textContent: "No routes yet." })]),
     shared.syncRow(), el("button", { textContent: "New route", onclick() { switchTo(blank()); drawing = true; paint(); show() } }), " ", el("button", { textContent: "Close", onclick: () => $("book").close() })); if (!$("book").open) $("book").showModal();
 }
-$("rdraw").onclick = () => { drawing = !drawing; if (drawing && pane.open) pane.close(); map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rback").onclick = goBack; $("rundo").onclick = () => { if (!past.length) return; if (returned === route.points) drawing = true; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
+$("rdraw").onclick = () => { drawing = !drawing; if (drawing && pane.open) pane.close(); map.closePopup(); paint(); show() }; $("rsnap").onclick = () => { set.snap = !set.snap; keep(); trouble("snap"); paint() }; $("rback").onclick = goBack; $("rundo").onclick = () => { if (!past.length) return; if (returned === route.points) drawing = wasDrawing; route = { ...route, points: past.pop() }; trouble("snap"); store(); map.closePopup(); paint(); work(); resume() };
 $("rimport").onclick = () => $("rfile").click(); $("rfile").onchange = () => { const f = $("rfile").files[0]; $("rfile").value = ""; if (f) open(f) }; $("rlist").onclick = catalog;
 document.addEventListener("units", show);
 // For use without a connection (kept.js): what the app downloads for the open route, and the routes there are. A change of the connection asks for everything again
