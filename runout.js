@@ -48,8 +48,13 @@ const runout = (() => {
   const ANGLES = [32, 28, 24, 21, 18], LONG = 3000, tans = ANGLES.map(a => Math.tan(a * RAD));
   /** The angle for a size, also between two of them */
   const angleOf = size => { const s = Math.max(1, Math.min(5, size)) - 1, k = Math.min(3, Math.floor(s)); return ANGLES[k] + (ANGLES[k + 1] - ANGLES[k]) * (s - k) };
-  /** The smallest size, in halves, that gets as far as a tangent */
-  const HALVES = Array.from({ length: 9 }, (_, i) => 1 + i / 2), least = HALVES.map(s => Math.tan(angleOf(s) * RAD)), sizeFor = t => { for (let k = 0; k < 9; k++) if (t >= least[k] - 1e-6) return HALVES[k]; return 5 };
+  // The largest avalanche of a path covers all of its run-out, also where it is a small one: the mapped paths with little drop end at about the same angles as the big ones.
+  // How large a path's can be comes from the area of all slopes that run out to a place: 5,600 m2 for size 2, ten times more for each size above. That fits the few sizes that Washington lists for its paths: 2, 2.5 and 3 come out as 2.1, 2.8 and 3.0
+  const USUAL = Math.tan(21 * RAD), mostOf = area => Math.max(1.5, Math.min(5, Math.log10(Math.max(area, 1)) - 1.75));
+  /** The angle for a size on a path whose largest is most: from the usual one, a size below the largest, evenly to the end of the run-out, which is at 21 degrees or, for the largest paths, 18 */
+  const angleOn = (size, most) => { const end = 21 - 3 * Math.max(0, Math.min(1, (most - 3) / 1.5)), from = angleOf(most - 1); return size <= most - 1 ? angleOf(size) : size >= most ? end : from + (end - from) * (size - most + 1) };
+  /** The smallest size, in halves, that gets as far as a tangent. Beyond the usual end of a path the size is as on a large one, up to 5: the forecast's red does not go there, but the possible does */
+  const HALVES = Array.from({ length: 9 }, (_, i) => 1 + i / 2), sizeFor = (t, most = 9) => { const a = Math.atan(t) / RAD + 1e-4; for (const s of HALVES) if (a >= Math.min(angleOf(s), angleOn(s, most))) return s; return 5 };
   /** The slopes whose avalanches could run to each sample of a route. get(x, y): height at a cell of the terrain data or null; spots: the samples in cells; cell(i): meters in one there; wooded(x, y); snow(i, x, y): depth in inches near a sample, or null.
       Gives for each sample [{ aspect, h, wooded, snow, size, on: false }]: size is the smallest that gets there. pause: called now and then, so that the page can do other things */
   async function reach({ get, spots, cell, wooded = () => false, snow = () => null, pause = () => { } }) {
@@ -59,19 +64,24 @@ const runout = (() => {
       for (; b < spots.length; b++) { const [x, y] = spots[b], p = [Math.min(x0, x), Math.min(y0, y), Math.max(x1, x), Math.max(y1, y)]; if (b > a && (p[2] - p[0] > wide || p[3] - p[1] > wide)) break; [x0, y0, x1, y1] = p }
       const X = Math.round(x0) - edge, Y = Math.round(y0) - edge, w = Math.round(x1) + edge - X + 1, n = Math.round(y1) + edge - Y + 1, h = new Float32Array(w * n); for (let y = 0, i = 0; y < n; y++) for (let x = 0; x < w; x++, i++) h[i] = get(X + x, Y + y) ?? NaN;
       const g = { h, w, n, cell: size }, near = new Map(); for (let k = a; k < b; k++) { const i = (Math.round(spots[k][1]) - Y) * w + Math.round(spots[k][0]) - X; for (const j of [i, i - 1, i + 1, i - w, i + w]) near.has(j) ? near.get(j).push(k) : near.set(j, [k]) }
-      const need = needs(g, near.keys(), tans[4]), faces = starts(g), flow = flows(g, need), mark = new Uint8Array(w * n); for (const i of near.keys()) mark[i] = 1;
+      const need = needs(g, near.keys(), tans[4]), faces = starts(g), flow = flows(g, need), many = new Uint32Array(b - a), runs = [], mark = new Uint8Array(w * n); for (const i of near.keys()) mark[i] = 1;
       for (let i = 0; i < w * n; i++) {
         if (faces[i] < 0 || h[i] < need[i]) continue;
-        const x = X + i % w, y = Y + (i / w | 0), aspect = Math.round(faces[i] / 45) % 8, wood = wooded(x, y), found = new Map(); flow.run(i, tans[4], (j, t) => { if (mark[j] && j !== i) for (const k of near.get(j)) if (!(found.get(k) >= t)) found.set(k, t) });
-        for (const [k, t] of found) {
-          const s = sizeFor(t), key = `${aspect}/${Math.round(h[i] / 60)}/${s}`, deep = snow(k, x, y), had = out[k].get(key); if (!had) { out[k].set(key, { aspect, h: h[i], wooded: wood, snow: deep, size: s, on: false }); continue }
+        const found = new Map(); flow.run(i, tans[4], (j, t) => { if (mark[j] && j !== i) for (const k of near.get(j)) if (!(found.get(k) >= t)) found.set(k, t) });
+        if (found.size) { runs.push([i, Uint32Array.from(found.keys()), Float32Array.from(found.values())]); for (const k of found.keys()) many[k - a]++ }
+        if (Date.now() - rested > 40) { await pause(); rested = Date.now() }
+      }
+      for (const [i, ks, ts] of runs) {   // the path of a slope is as large as at the middle one of the places it runs out to, so that it stays the same all the way down
+        const x = X + i % w, y = Y + (i / w | 0), aspect = Math.round(faces[i] / 45) % 8, wood = wooded(x, y); const at = Array.from(ks).filter((_, q) => ts[q] >= USUAL).map(k => many[k - a]).sort((p, q) => p - q), all = at.length ? at[at.length >> 1] : Infinity; const most = mostOf(all * size * size);
+        ks.forEach((k, q) => {
+          const s = sizeFor(ts[q], most), key = `${aspect}/${Math.round(h[i] / 60)}/${s}`, deep = snow(k, x, y), had = out[k].get(key); if (!had) { out[k].set(key, { aspect, h: h[i], wooded: wood, snow: deep, size: s, on: false }); return }
           if (!wood) had.wooded = false; had.snow = had.snow === null || deep === null ? null : Math.max(had.snow, deep);
-        }
+        });
         if (Date.now() - rested > 40) { await pause(); rested = Date.now() }
       }
       a = b;
     }
     return out.map(m => [...m.values()]);
   }
-  return { flows, starts, needs, reach, angleOf, sizeFor, LONG };
+  return { flows, starts, needs, reach, angleOf, angleOn, mostOf, sizeFor, LONG };
 })();

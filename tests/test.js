@@ -256,10 +256,16 @@ later.push(async () => {
 {
   const R = runout, T = a => Math.tan(a * Math.PI / 180), C = 15, ramp = T(35) * C, foot = 100, east = (x, y) => x < foot && x > 60 ? (foot - x) * ramp : x <= 60 ? 40 * ramp : 0, at = (get, spots, more = {}) => R.reach({ get, spots, cell: () => C, ...more });
   same([1, 2, 2.5, 3, 5, 9].map(R.angleOf), [32, 28, 26, 24, 18, 18]); same([40, 27, 24, 18, 10].map(a => R.sizeFor(T(a))), [1, 2.5, 3, 5, 5]);
+  // The largest avalanche of a small path goes to its end; on a large path the same size stops before
+  same([1, 5.6e3, 1.8e5, 1e9].map(a => +R.mostOf(a).toFixed(1)), [1.5, 2, 3.5, 5]); same([R.sizeFor(T(22)), R.sizeFor(T(22), 2), R.sizeFor(T(22), 3), R.sizeFor(T(22), 5)], [4, 2, 3, 4]); same([R.sizeFor(T(19), 2), R.sizeFor(T(29), 5), R.sizeFor(T(29), 2)], [5, 2, 1.5]);
+  for (let m = 1.5; m <= 5; m += .25) for (let a = 15; a < 45; a += .5) assert(R.sizeFor(T(a), m) <= R.sizeFor(T(a)) && R.sizeFor(T(a + .5), m) <= R.sizeFor(T(a), m), `${m} ${a}`);   // never later than by size alone, and never larger when nearer
   const H = 40 * ramp, out = s => foot + (H / T(R.angleOf(s)) / C - 40), spots = [80, out(2) - 3, out(3) - 3, out(4) - 3, out(5) + 4, 30].map(x => [x, 200]);
   later.push(async () => {
     const r = await at(east, spots), least = r.map(q => q.length ? Math.min(...q.map(s => s.size)) : null); same([least[0], least[4], least[5]], [1, null, null]); assert(least[1] <= 2.5 && least[2] > least[1] && least[2] <= 3.5 && least[3] > least[2] && least[3] <= 4.5, String(least));   // farther out only larger ones; none beyond the largest, none above the slope
     assert(r[2].every(s => s.aspect === 2 && !s.on && s.h > 0));
+    const small = (await at((x, y) => Math.abs(y - 200) <= 2 && x < foot ? Math.min(10, foot - x) * ramp : 0, [[106, 200]]))[0], line = (await at(east, [108, 116, 124, 132, 140].map(x => [x, 200]))).map(q => Math.min(...q.map(s => s.size)));
+    assert(Math.min(...small.map(s => s.size)) < line[2], `${small.map(s => s.size)} ${line}`); same(line, line.slice().sort((a, b) => a - b));   // at the same angle a small slope needs a smaller one, and farther down it is never a smaller one
+    const alone = []; for (const x of [108, 116, 124, 132, 140]) alone.push(Math.min(...(await at(east, [[x, 200]]))[0].map(s => s.size))); same(alone, alone.slice().sort((a, b) => a - b));   // also for a route that only touches the end
     // A ridge as high as the slope keeps it back, a gully leads it around a bend
     same((await at((x, y) => x > 105 ? Math.max(0, 40 * ramp - Math.abs(x - 112) * ramp * .8) : east(x, y), [[140, 200]]))[0].filter(s => s.aspect === 2), []);
     // Leaving out what cannot get to the route any more changes nothing there
