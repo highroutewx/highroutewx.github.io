@@ -96,7 +96,10 @@ function timeLabel() {
   const t = hoursAhead[step]; if (!t) return; frontsAt(t); const h = Math.round((t - Date.now()) / HOURS), away = h < 1 ? "now" : h < 48 ? `in ${h} h` : `in ${Math.round(h / 24)} days`, long = !vector() && ["rain", "storm"].includes(set.ahead) && FC.span(runs.run, t) === 6;
   $("ahtime").replaceChildren(when(t), el("small", { textContent: long ? `${away}, 6 h to this time` : away })); $("ahslide").value = step; $("ahslide").setAttribute("aria-valuetext", `${when(t)}, ${away}`);
 }
-function clearAhead() { shownAhead.forEach(p => p.remove()); shownAhead = [] }
+let fading = []; const faded = () => { fading.forEach(p => p.remove()); fading = [] };   // the picture before, under the one that comes in
+function clearAhead() { faded(); shownAhead.forEach(p => p.remove()); shownAhead = [] }
+// Temperatures cover the whole map, and steps of 6 hours go from day to night and back: while it plays, each picture turns into the next. The pane then has the transparency, so that two pictures are not denser than one
+const longStep = i => kindNow() === "temp" && hoursAhead[i + 1] - hoursAhead[i] > 2 * HOURS;
 async function drawAhead() {
   const mine = ++turnAhead, kind = kindNow(), t = hoursAhead[step]; if (!ahead() || !t) return; timeLabel();
   if (vector()) { clearAhead(); return drawOutlook(mine, kind, t) } shapesOn?.remove(); shapesOn = null; $("ahnote").textContent = "";
@@ -104,8 +107,9 @@ async function drawAhead() {
   try {
     const got = await frame(kind, t, v); if (mine !== turnAhead) return;
     const next = [picture(URL.createObjectURL(got.small), v, "ahead", { rain: .8, wind: .62, temp: .62, storm: .7, sky: .68, air: .55, smoke: .7 }[kind])]; if (got.over) next.push(picture(URL.createObjectURL(got.over), v, "arrows", 1));
-    await Promise.all(next.map(p => p.ready)); if (mine !== turnAhead) { next.forEach(p => p.remove()); return }
-    clearAhead(); shownAhead = next; next.forEach(p => p.setOpacity(p.wanted));
+    await Promise.all(next.map(p => p.ready)); await Promise.all(next.map(p => p.getElement()?.decode().catch(() => { }))); if (mine !== turnAhead) { next.forEach(p => p.remove()); return }
+    const warm = kind === "temp", soft = warm && playAhead && shownAhead.length === 1 && shownAhead[0].place === placeOf(v); faded(); if (soft) fading = shownAhead; else clearAhead(); shownAhead = next; map.getPane("ahead").style.opacity = warm ? next[0].wanted : "";
+    next.forEach(p => { p.place = placeOf(v); p.setOpacity(warm ? 1 : p.wanted) }); if (soft) next[0].getElement().animate([{ opacity: 0 }, { opacity: 1 }], longStep(step - 1) ? 600 : 320).finished.then(() => { if (shownAhead === next) faded() }).catch(() => { });
     trouble("ahead", got.failed ? "Some of the forecast could not be loaded." : ""); if (got.clear && !got.none) $("ahnote").textContent = "No wildfire smoke here at this time."; if (got.none && !got.failed) $("ahnote").textContent = dusty(kind) ? "This forecast covers 3 days." : kind === "storm" ? "The thunderstorm forecast covers about 8 days." : "No forecast here for this time.";
   } catch { if (mine === turnAhead) { clearAhead(); trouble("ahead", "The forecast could not be loaded.") } } finally { clearTimeout(wait) }
 }
@@ -151,7 +155,7 @@ function runAhead() {
   const mine = playAhead = setTimeout(async () => {
     const next = (step + 1) % hoursAhead.length; if (!vector()) { prepare(); await Promise.race([frame(kindNow(), hoursAhead[next], view()).catch(() => { }), new Promise(r => setTimeout(r, 8000))]) }
     if (playAhead !== mine) return; go(next); runAhead(); prepare();
-  }, step === hoursAhead.length - 1 ? 1500 : vector() ? 650 : 400);
+  }, step === hoursAhead.length - 1 ? 1500 : vector() ? 650 : longStep(step) ? 650 : 400);
 }
 $("ahplay").onclick = () => { if (playAhead) return stopAhead(); if (!hoursAhead.length) return; runAhead(); prepare(); aheadIcon() };
 $("ahback").onclick = () => { stopAhead(); go(step - 1) }; $("ahnext").onclick = () => { stopAhead(); go(step + 1) }; let sliding; $("ahslide").oninput = () => { stopAhead(); step = +$("ahslide").value; timeLabel(); clearTimeout(sliding); sliding = setTimeout(drawAhead, 120) };
