@@ -91,6 +91,7 @@ globalThis.hazard = (() => {
     possible: ["Avalanches could reach", "#ffc414", "M6 1 13.6 14.6H-.4z", "", "M6.8 2.4 8.6 5.6 14 11.6H9L7.2 7.2zM7.3 11.5a2.3 2.3 0 1 1 4.6 0 2.3 2.3 0 1 1-4.6 0zM10.3 10.4a2.1 2.1 0 1 1 4.2 0 2.1 2.1 0 1 1-4.2 0zM12.0 12.5a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0zM9.7 13a1.9 1.9 0 1 1 3.8 0 1.9 1.9 0 1 1-3.8 0z"],   // in yellow: in reach, but not of what the forecast warns of
     storm: ["Lightning", "#ff4fd8", "M9.8 1 3 9h4l-1.4 6L13 6.6H8.6z"],
     blizzard: ["Blizzard", "#cfe8ff", "M8 1.5v13M2.4 4.75l11.2 6.5M13.6 4.75 2.4 11.25", "line"],
+    blow: ["Blowing snow", "#7fc4ff", "M1 5.5h8.2a2.2 2.2 0 1 0-2.1-2.9M1 9h11.6a2.2 2.2 0 1 1-2.1 2.9M1 12.5h5.5", "line"],
     flood: ["Flood", "#4a90ff", "M1.5 6q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0M1.5 11q1.6-2.4 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
     crossing: ["Stream crossing", "#35d6d0", "M8 .8v3.4M8 11.8v3.4M1.5 6.6q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0M1.5 10.2q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0", "line"],
     perhaps: ["Large stream off trail, flow not confirmed", "#a9b8b1", "M8 .8v3.4M8 11.8v3.4M1.5 6.6q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0M1.5 10.2q1.6-2.2 3.25 0t3.25 0 3.25 0 3.25 0", "line"],   // the stream crossing sign in gray
@@ -110,26 +111,29 @@ globalThis.hazard = (() => {
   const rainOf = h => h.kind === 2 ? 0 : Math.max(0, h.water - Math.min(h.water, h.snow / .7));
   // snowy(t): whether it is the season, for places where the snow depth is not known
   /** all: the forecast's places along the route (trip.weather); bulletins: one per zone. Gives [{ kind, level, from, to, a, b: first and last sample, why: Set, day }] in order of time */
-  function periods(list, plan, all, facts, bulletins, snowy, weather, stake = () => null) {   // stake(d): see matched
+  function periods(list, plan, all, facts, bulletins, snowy, weather, stake = () => null, winds = null) {   // stake(d): see matched. winds: drift.place of each of the forecast's places, or null
     const moments = []; list.forEach((s, i) => { moments.push([i, plan.arrive[i]]); for (let t = plan.arrive[i] + 15 * 60e3; t < plan.leave[i]; t += 15 * 60e3) moments.push([i, t]); if (plan.leave[i] > plan.arrive[i]) moments.push([i, plan.leave[i]]) });
     const heaps = new Map(), fresh = (d, t) => { const p = place(d); if (!heaps.has(p)) heaps.set(p, piles(p.hours, stake(p.d))); const h = heaps.get(p); return h[Math.max(0, Math.min(h.length - 1, Math.floor((t - p.hours[0].t) / HOUR)))] }, place = d => { let best = all[0]; for (const p of all) if (Math.abs(p.d - d) < Math.abs(best.d - d)) best = p; return best }, kept = new Map();
     const rain = (d, t) => { const p = place(d), n = Math.round((Math.ceil(t / HOUR) * HOUR - p.hours[0].t) / HOUR), k = p.d + "/" + n; if (!kept.has(k)) { let most = 0, sum = 0; for (let j = 0; j < 6; j++) { const h = p.hours[n - j]; if (!h) continue; const r = rainOf(h); sum += r; if (j < 3) most = Math.max(most, r) } kept.set(k, { most, sum }) } return kept.get(k) };
     const open = new Map(), out = [], put = (kind, level, i, t, whys, more) => {
       const other = open.get({ avalanche: "possible", possible: "avalanche" }[kind]); let p = open.get(kind), before = 0; if (other && (!p || other.to > p.to)) { if (list[i].d - list[other.b].d <= 300) before = list[i].d - list[other.b].d; p = null }   // red and yellow take turns, without a gap
-      if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day)) p = null; let meters = before; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
+      if (p && (t - p.to > 12 * 60e3 && list[i].d - list[p.b].d > 300 || p.day !== more?.day || p.sure !== more?.sure)) p = null; let meters = before; if (p && kind === "avalanche" && p.level !== level) { p.to = t; meters = list[i].d - list[p.b].d; p = null }   // another danger level: a stretch of its own, from where the last one ends
       if (!p) { p = { kind, level, from: t, to: t, a: i, b: i, why: new Set(), meters, ...more }; open.set(kind, p); out.push(p) }
       p.level = Math.max(p.level, level); p.to = t; p.meters += i === p.b ? 0 : list[i].d - list[p.b].d; p.b = i; whys.forEach(w => p.why.add(w));
     };
+    const windy = new Map(), blown = (d, t) => { if (!winds) return false; const p = place(d), k = p.d + "/" + Math.floor(t / HOUR); if (!windy.has(k)) windy.set(k, drift.loaded(winds[all.indexOf(p)], t)); return windy.get(k) };
     for (const [i, t] of moments) {
       const f = facts[i]; if (!f) continue;
       const steep = f.steep.length ? loaded(f, fresh(list[i].d, t)) : [];
-      if (steep.length) { const where = steep.some(s => s.on ?? f.on) ? "on a steep slope" : "below steep slopes", sure = steep.some(s => (s.snow ?? f.snow ?? null) !== null), b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, steep, t); if (m === null) { if (sure || snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }); else if (sure || snowy(t)) { put("possible", 0, i, t, [where]); const p = open.get("possible"), s = Math.min(...steep.map(q => q.size ?? 1)); p.size = Math.min(p.size ?? 5, s) } }
+      if (steep.length) { const where = steep.some(s => s.on ?? f.on) ? "on a steep slope" : "below steep slopes", sure = steep.some(s => (s.snow ?? f.snow ?? null) !== null), b = f.zone < 0 ? null : bulletins[f.zone], m = meets(b, steep, t); if (m === null) { if (sure || snowy(t)) put("unknown", 0, i, t, [where]) } else if (m.level) put("avalanche", m.level, i, t, [where], { day: m.day, whole: !b.detail, names: m.names, by: b.by, link: b.link }); else if (sure || snowy(t)) { put("possible", 0, i, t, [where]); const p = open.get("possible"), s = Math.min(...steep.map(q => q.size ?? 1)); p.size = Math.min(p.size ?? 5, s) }
+        const p = ["avalanche", "possible", "unknown"].map(k => open.get(k)).find(p => p && p.to === t && p.b === i); if (p) { p.moments = (p.moments ?? 0) + 1; p.blown = (p.blown ?? 0) + (steep.some(s => !s.wooded) && blown(list[i].d, t)) } }   // blown: the wind may have carried snow there. No part of the danger level
       const w = weather(all, list[i].d, t); if (!w) continue; const like = w.temp === null ? 60 : feels(w.temp, w.wind, w.humid), hot = like >= HEAT[1] ? 2 : like >= HEAT[0] ? 1 : 0, icy = like <= COLD[1] ? 2 : like <= COLD[0] ? 1 : 0;
       if (hot || icy) { put(hot ? "heat" : "cold", hot || icy, i, t, []); const p = open.get(hot ? "heat" : "cold"); p.peak = hot ? Math.max(p.peak ?? like, like) : Math.min(p.peak ?? like, like) }
       if (Math.round(w.aqi) >= air.BAD[0]) { put("air", w.aqi >= air.BAD[1] - .5 ? 2 : 1, i, t, []); const p = open.get("air"); p.aqi = Math.max(p.aqi ?? 0, Math.round(w.aqi)) }
       const bare = exposed(f), where = f.ridge ? "on a ridge or summit" : "in open terrain";
       if (bare && (w.storm >= 15 || w.code >= 95)) put("storm", w.storm >= 40 ? 2 : 1, i, t, [where]);
       if (bare && w.gust >= 25 && w.snow >= .5) put("blizzard", w.gust >= 35 && w.snow >= 1 ? 2 : 1, i, t, [where]);
+      else if (winds && (f.ridge || f.open === null || f.open >= .5)) { const b = drift.at(winds[all.indexOf(place(list[i].d))], t, f.ridge); if (b && (b.sure || bare)) { put("blow", drift.low(b) ? 2 : 1, i, t, bare ? [where] : [], { sure: b.sure }) } }   // not among trees; an estimate only where it is open
       if (f.water || f.canyon) { const r = rain(list[i].d, t), level = r.most >= 20 || r.sum >= 50 ? 2 : r.most >= 7.5 || r.sum >= 25 || f.canyon && (r.most >= 4 || r.sum >= 12 || w.storm >= 30) ? 1 : 0; if (level) put("flood", level, i, t, [f.canyon ? "in a narrow valley" : "at a stream"]) }
     }
     return out.sort((a, b) => a.from - b.from);

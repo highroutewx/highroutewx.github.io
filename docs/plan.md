@@ -138,6 +138,14 @@ Not built: trip packages.
 
 Levels: cold from a wind chill of -18 °F (dangerous from -35), heat from a heat index of 95 °F (dangerous from 105), both by the NWS formulas and drawn on the temperature plot; lightning from 15% (high from 40%); blizzard from 25 kt gusts with 0.5 cm of snow an hour (35 kt and 1 cm); flood from 7.5 mm in an hour or 25 mm in 6 hours (20 and 50), in narrow valleys from 4 and 12 mm or a 30% chance of storms. Avalanche slopes match the rose of each problem (direction and height); within 100 ft of where two bands meet, both count. Bands by tree line have no heights: a slope with 60% trees or more is not above it, for an open one the highest danger that fits counts. The Utah center shares only one level through avalanche.org; its rose needs a token of its own (utahavalanchecenter.org/api-access), which could not be kept secret in the page. Routes to 200 km. "No avalanche forecast" is marked from November to May.
 
+## Blowing snow (drift.js)
+
+- The National Weather Service's word goes where it has a forecast (backup.js, after the main forecast): "Blowing snow", or "Blowing snow possible" where it gives only a chance. "Low visibility" from a mile or less.
+- Elsewhere and after its 7 days an estimate, always "possible": 33 °F or colder, 2.5 cm or more of snow in 48 hours without thaw or rain since, and a mean wind 3 mph over what moves snow on average (17 mph at 20 °F to 22 mph at 32 °F, Li and Pomeroy 1997). The forecast is the mean of squares of 2.5 km and more: on a ridge or summit those 3 mph are left out, and the estimate also counts where the service is silent. That allowance is our own judgment, not a measured one.
+- On routes: none among trees (under 50% open), the estimate only in open terrain or on a ridge; where whiteout or blizzard is listed, that alone.
+- "Wind may have loaded these slopes.": added to the avalanche rows where a slope that is not all in the trees has blowing snow, by the rule for ridges, at that time or in the 24 hours before. It never changes a danger level, and does not name directions.
+- The forecast is asked for with the 3 days before it. The National Weather Service as a backup has no past: then only the snow it still forecasts counts.
+
 ## Storage and servers
 
 - Hourly forecast maps for many layers would be many GB: more than GitHub Pages' 1 GB per site. Plan: use NOAA's and ECCC's ready-made map services where their fixed colors are acceptable (radar, warnings, outlooks, lightning, hail), and build our own layers only where our style matters (rain/snow/mix colors), stored on Cloudflare R2 (10 GB free).
