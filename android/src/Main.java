@@ -148,7 +148,7 @@ public class Main extends Activity {
     void widgets() {
         WidgetData d = new WidgetData(this);
         if (WidgetData.all(this).length == 0) return;
-        Runnable then = () -> WidgetData.WORK.execute(() -> { d.schedule(); d.refresh(); });
+        Runnable then = () -> WidgetData.WORK.execute(() -> { d.schedule(); d.soon(); });
         if (d.follows()) d.locate(then); else then.run();
     }
     @Override protected void onDestroy() { super.onDestroy(); page.destroy(); }
@@ -257,7 +257,7 @@ public class Main extends Activity {
             try { new JSONObject(page); } catch (JSONException e) { return; }
             if (page.equals(d.kept.getString("page", ""))) return;
             d.kept.edit().putString("page", page).apply();
-            WidgetData.WORK.execute(d::refresh);
+            WidgetData.WORK.execute(() -> { Widget.draw(d.app); d.soon(); });
         }
         /** Asks the launcher to add a widget for a spot. False when it cannot */
         @JavascriptInterface public boolean addWidget(double lat, double lon, String name) {

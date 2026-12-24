@@ -33,7 +33,7 @@ import org.json.JSONObject;
 
 /** What the widgets show: the places and units, which the page hands over, what was chosen for each widget, and for each spot its last forecast, warnings and avalanche danger */
 final class WidgetData {
-    static final int EVERY = 11;   // the job's number
+    static final int EVERY = 11, SOON = 12;   // the jobs' numbers
     static final long MINUTE = 60_000L, HOUR = Spot.HOUR;
     static final ExecutorService WORK = Executors.newSingleThreadExecutor();
     static final String[] DANGER = {"", "Low", "Moderate", "Considerable", "High", "Extreme"};
@@ -186,6 +186,14 @@ final class WidgetData {
             jobs.schedule(new JobInfo.Builder(EVERY, new ComponentName(app, WidgetJob.class)).setPeriodic(30 * MINUTE).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPersisted(true).build());
     }
 
+    /** Now, as a job of its own: since version 15 Android takes the connection from an app that has just left the screen, but not from its jobs */
+    void soon() {
+        if (all(app).length == 0) return;
+        JobInfo.Builder job = new JobInfo.Builder(SOON, new ComponentName(app, WidgetJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY);
+        if (android.os.Build.VERSION.SDK_INT >= 31) job.setExpedited(true);
+        ((JobScheduler) app.getSystemService(Context.JOB_SCHEDULER_SERVICE)).schedule(job.build());
+    }
+
     /** Gets what is old by now for all spots on widgets, and draws the widgets. False when something could not be had */
     synchronized boolean refresh() {
         Map<String, Place> want = new HashMap<>();
@@ -202,7 +210,7 @@ final class WidgetData {
                 + String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", p.lon - 5e-4, p.lat - 5e-4, p.lon + 5e-4, p.lat + 5e-4), "features");
             if (old(p, "danger", ratedEvery(p), now)) rated.add(p);
         }
-        if (!rated.isEmpty()) fine &= rate(rated);
+        if (!rated.isEmpty()) { Widget.draw(app); fine &= rate(rated); }   // the danger comes as a large file: the weather does not wait for it
         File[] there = root.listFiles();
         if (there != null) for (File f : there) if (!want.containsKey(f.getName().replaceAll("\\.[a-z]+$", ""))) f.delete();
         Widget.draw(app);
@@ -235,7 +243,7 @@ final class WidgetData {
             }
             for (Place p : places) Keep.write(file(p, "danger"), found.containsKey(p) ? found.get(p).toString() : "{}");
             return true;
-        } catch (IOException | JSONException e) { return false; }
+        } catch (IOException | JSONException e) { android.util.Log.w("HighRouteWidget", "danger: " + e); return false; }
     }
     private static double[][] ring(JSONArray a) throws JSONException {
         double[][] out = new double[a.length()][];
@@ -249,7 +257,7 @@ final class WidgetData {
             new JSONObject(text).get(must);   // not such as the sign-in page of a network
             Keep.write(to, text);
             return true;
-        } catch (IOException | JSONException e) { return false; }
+        } catch (IOException | JSONException e) { android.util.Log.w("HighRouteWidget", to.getName().replaceAll(".*\\.", "") + ": " + e.getClass().getSimpleName()); return false; }
     }
     private static String ask(String url) throws IOException {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();

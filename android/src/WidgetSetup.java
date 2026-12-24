@@ -58,7 +58,7 @@ public class WidgetSetup extends Activity {
         for (int i = 0; i < routes.length(); i++) there |= offer(where, routes.optJSONObject(i), "route", "Route: " + routes.optJSONObject(i).optString("name"), was);
         if (!there && !was.optString("kind").isEmpty() && !was.optString("kind").equals("here")) offer(where, was, was.optString("name"), was);   // chosen earlier, and no longer in the lists
         if (where.getCheckedRadioButtonId() < 0) where.check(places.size() > 1 ? 1 : 0);
-        text("For another place, open its forecast in High Route: press and hold on the map, then choose Full forecast.", 14);
+        text("For another place, open its forecast in High Route: press and hold on the map, then tap the name of the place.", 14);
 
         LinearLayout below = new LinearLayout(this);
         below.setPadding(pad, dp(6), pad, dp(10));
@@ -81,7 +81,7 @@ public class WidgetSetup extends Activity {
         if (chosen == null) return;
         data.choose(widget, chosen);
         WidgetData d = data;
-        Runnable then = () -> WidgetData.WORK.execute(() -> { d.schedule(); Widget.draw(d.app); d.refresh(); });
+        Runnable then = () -> WidgetData.WORK.execute(() -> { d.schedule(); Widget.draw(d.app); d.soon(); });
         if (chosen.optString("kind").equals("here")) d.locate(then); else then.run();
         setResult(RESULT_OK, new Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widget));
         finish();

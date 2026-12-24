@@ -33,8 +33,7 @@ public class Widget extends AppWidgetProvider {
         WidgetData d = new WidgetData(c);
         if (widget == AppWidgetManager.INVALID_APPWIDGET_ID || d.choice(widget).length() > 0) return;
         try { d.choose(widget, new JSONObject(i.getStringExtra("choice"))); } catch (org.json.JSONException | NullPointerException odd) { return; }
-        work(() -> { d.schedule(); draw(d.app); });
-        WidgetData.WORK.execute(d::refresh);   // the app is open then; a receiver itself has only seconds
+        work(() -> { d.schedule(); draw(d.app); d.soon(); });
     }
     private void work(Runnable what) { PendingResult wait = goAsync(); WidgetData.WORK.execute(() -> { try { what.run(); } finally { wait.finish(); } }); }
 
