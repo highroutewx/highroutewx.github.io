@@ -76,6 +76,15 @@ function look() {
 }
 setInterval(look, 2500); document.addEventListener("visibilitychange", look); hand(); look();
 
+// ---- Home screen widgets (android/src/WidgetData.java): the units, where the routes start and the spots whose full forecast was opened last
+if (app.widgets) {
+  const SEEN = "highroute-spots"; let spots = []; try { const a = JSON.parse(localStorage.getItem(SEEN)); if (Array.isArray(a)) spots = a } catch { }
+  const short = s => String(s).slice(0, 60), tell = () => app.widgets(JSON.stringify({ metric: !!set.metric, cm: !!set.cm, spots, routes: shared.routes.read().filter(r => r.points.length).slice(0, 200).map(r => ({ id: r.id, name: short(r.name || "Route without a name"), lat: r.points[0].lat, lon: r.points[0].lon })) }));
+  shared.lookedAt = (lat, lon, name) => { spots = [{ name: short(name), lat, lon }, ...spots.filter(s => Math.abs(s.lat - lat) > .002 || Math.abs(s.lon - lon) > .002)].slice(0, 12); try { localStorage.setItem(SEEN, JSON.stringify(spots)) } catch { } tell() };
+  shared.widget = (lat, lon, name) => { shared.lookedAt(lat, lon, name); if (!app.addWidget(lat, lon, short(name))) alert("Press and hold on the home screen, choose Widgets, then High Route.") };
+  for (const e of ["routes", "units", "visibilitychange"]) document.addEventListener(e, tell); tell();
+}
+
 // ---- A newer version of the app: said once when the app opens, and under About until it is installed. Asked at most once an hour, and each time About is opened.
 // Versions up to 8 cannot tell which one they are
 const APK = "https://github.com/highroutewx/highroutewx.github.io/releases/latest/download/HighRoute.apk", APP = "highroute-app";

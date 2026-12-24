@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/widget_back" android:gravity="center_vertical" android:paddingStart="14dp" android:paddingEnd="14dp" android:paddingTop="8dp" android:paddingBottom="8dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+<ImageView android:id="@+id/icon" android:layout_width="36dp" android:layout_height="36dp" android:importantForAccessibility="no"  android:src="@drawable/w_snowy"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="28sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:layout_marginStart="6dp" android:layout_marginEnd="10dp" android:text="21°"/>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1">
+<TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:text="Berthoud Pass"/>
+<TextView android:id="@+id/wind" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="2dp" android:text="W 14, gusts 31 mph"/>
+</LinearLayout>
+<TextView android:id="@+id/updated" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginStart="6dp" android:layout_gravity="top" android:text="8:40 AM"/>
+<ImageView android:id="@+id/badge" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:visibility="gone" android:layout_marginStart="6dp" android:src="@drawable/w_warning"/>
+</LinearLayout>
+<TextView android:id="@+id/alert" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:visibility="gone" android:layout_marginTop="4dp" android:drawablePadding="4dp" android:textStyle="bold"/>
+<TextView android:id="@+id/danger" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:visibility="gone" android:layout_marginTop="4dp"/>
+<TextView android:id="@+id/note" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="14sp" android:textColor="@color/soft" android:visibility="gone"/>
+<LinearLayout android:id="@+id/steps" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:orientation="horizontal" android:baselineAligned="false">
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="9 AM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_cloudy"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="21°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="12 PM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_snowy"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="24°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:text="&lt;1&quot;"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="3 PM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_snowy"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="23°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:text="2&quot;"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="6 PM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_snowy"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="19°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:text="3&quot;"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="9 PM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_partly_night"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="15°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold"/>
+</LinearLayout>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:orientation="vertical" android:layout_weight="1" android:gravity="center_horizontal">
+<TextView android:id="@+id/when" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="12 AM"/>
+<ImageView android:id="@+id/icon" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:layout_marginTop="1dp" android:src="@drawable/w_night"/>
+<TextView android:id="@+id/temp" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="13sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="11°"/>
+<TextView android:id="@+id/amount" android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="11sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold"/>
+</LinearLayout>
+</LinearLayout>
+</LinearLayout>

@@ -101,6 +101,28 @@ check("the share menu opens", APP not in front(), front()); sent = shell(f"run-a
 check("the file has the route and its times", sent.count("<trkpt") > 20 and sent.count("<time>") > 20 and "Arrive" in sent and sent.strip().endswith("</gpx>"), sent[:300])
 shell("input keyevent 4"); time.sleep(3); check("Back returns to the app", APP in front(), front()); page("document.getElementById('book').close()")
 
+# The widgets: added with the button of a spot's full forecast, set up for the route's start, and tapped
+def widget_ids(): return re.findall(r"id=(\d+)", (re.search(r"Widgets:(.*?)\n\s*\nHosts", shell("dumpsys appwidget"), re.S) or [""])[0]) or re.findall(r"\[\d+\] id=(\d+)", shell("dumpsys appwidget"))
+def texts():
+    shell("uiautomator dump /sdcard/u.xml"); return [t for t in re.findall(r'text="([^"]*)"', shell("cat /sdcard/u.xml")) if t]
+page("openSpot(47.6062,-122.3321)"); check("a spot opens", until("!!document.querySelector('#detail .days')", 40)); look("full-forecast")
+page("[...document.querySelectorAll('#detail button')].find(b=>b.textContent==='Add a home screen widget').click()", True); time.sleep(5); look("widget-offer")
+check("the home screen offers the widget", tap("Add to home screen") or tap("Add automatically") or tap("Add")); time.sleep(8); look("widget-setup")
+if "WidgetSetup" in front(): check("its spot is chosen in the setup", 'checked="true"' in shell("uiautomator dump /sdcard/u.xml; cat /sdcard/u.xml")); tap("Save"); time.sleep(12)
+ids = widget_ids(); check("a widget is there", bool(ids), str(ids))
+if APP in front(): page("document.getElementById('detail').close()")
+shell("input keyevent 3"); time.sleep(5); got = texts(); look("widget")
+check("it shows the temperature and wind", any(re.fullmatch(r"-?\d+\u00b0", t) for t in got) and any("mph" in t for t in got), str(got))
+for _ in ids[-1:]:
+    shell(f"am start -n {APP}/.WidgetSetup -a android.appwidget.action.APPWIDGET_CONFIGURE --ei appWidgetId {ids[-1]}"); time.sleep(4); look("widget-setup-again"); had = texts()
+    check("the setup offers the route and the location", "Route: Berthoud" in had and any(t.startswith("My location") for t in had), str(had))
+    tap("Next 5 days"); tap("Route: Berthoud"); tap("Save"); time.sleep(12); shell("input keyevent 3"); time.sleep(4); got = texts(); look("widget-days")
+    check("it follows the route, by day", "Berthoud" in got and sum(t in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") for t in got) >= 3, str(got))
+    shell("cmd uimode night yes"); time.sleep(5); look("widget-night"); shell("cmd uimode night no"); time.sleep(3)
+    tap("Berthoud"); time.sleep(8); look("widget-tapped"); check("a tap opens the spot's full forecast", APP in front() and until("document.getElementById('detail').open&&location.hash.startsWith('#spot=39.798')", 20), str(page("location.hash")))
+    check("the widget's job is planned", "WidgetJob" in shell("dumpsys jobscheduler")); page("document.getElementById('detail').close()")
+start(); time.sleep(2)
+
 # Without a connection
 shell("cmd connectivity airplane-mode enable; svc wifi disable; svc data disable"); time.sleep(4)
 shell(f"am force-stop {APP}"); start(); time.sleep(15); look("offline")

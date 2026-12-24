@@ -2,7 +2,10 @@ package io.github.highroutewx.highroute;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.PendingIntent;
+import android.appwidget.AppWidgetManager;
 import android.content.ClipData;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -29,6 +32,7 @@ import android.widget.FrameLayout;
 import android.widget.Toast;
 import java.io.IOException;
 import org.json.JSONException;
+import org.json.JSONObject;
 
 /** Shows the High Route page over the whole screen. Everything else is in the page itself. */
 public class Main extends Activity {
@@ -88,7 +92,22 @@ public class Main extends Activity {
         });
         setContentView(frame);
         setBars();
-        if (state == null || page.restoreState(state) == null) page.loadUrl(HOME);
+        String spot = spot(getIntent());
+        if (state == null || page.restoreState(state) == null) page.loadUrl(HOME + (spot == null ? "" : "#spot=" + spot));
+    }
+
+    /** A tapped widget opens its spot's full forecast, for which the page has an address */
+    static String spot(Intent i) {
+        Uri to = i == null ? null : i.getData();
+        String s = to == null || !"highroute".equals(to.getScheme()) || !to.isHierarchical() ? null : to.getQueryParameter("spot");
+        return s != null && s.matches("-?\\d{1,2}\\.\\d{1,4},-?\\d{1,3}\\.\\d{1,4}") ? s : null;
+    }
+    @Override protected void onNewIntent(Intent i) {
+        super.onNewIntent(i);
+        String spot = spot(i);
+        if (spot == null) return;
+        if (failed || page.getUrl() == null || !page.getUrl().startsWith(HOME)) page.loadUrl(HOME + "#spot=" + spot);
+        else page.evaluateJavascript("globalThis.openSpot?openSpot(" + spot + "):location.hash='spot=" + spot + "'", null);
     }
 
     /** Tells the page how far its buttons have to stay from the edges. */
@@ -123,7 +142,15 @@ public class Main extends Activity {
     }
 
     @Override protected void onPause() { super.onPause(); page.onPause(); }
-    @Override protected void onResume() { super.onResume(); page.onResume(); keep.resume(); }
+    @Override protected void onResume() { super.onResume(); page.onResume(); keep.resume(); widgets(); }
+
+    /** Widgets at the reader's location learn where that is while the app is open; all are brought up to date */
+    void widgets() {
+        WidgetData d = new WidgetData(this);
+        if (WidgetData.all(this).length == 0) return;
+        Runnable then = () -> WidgetData.WORK.execute(() -> { d.schedule(); d.refresh(); });
+        if (d.follows()) d.locate(then); else then.run();
+    }
     @Override protected void onDestroy() { super.onDestroy(); page.destroy(); }
 
     /** Back closes an open window of the page first, then leaves full screen, then goes back in it, then leaves the app. */
@@ -222,6 +249,26 @@ public class Main extends Activity {
             send.setClipData(ClipData.newRawUri(null, at));
             runOnUiThread(() -> { try { startActivity(Intent.createChooser(send, null)); } catch (RuntimeException none) { say("No app can take the file."); } });
             return true;
+        }
+        /** For the widgets: the units, the routes' starts and the spots looked at last, see WidgetData */
+        @JavascriptInterface public void widgets(String page) {
+            if (page == null || page.length() > 60_000) return;
+            WidgetData d = new WidgetData(Main.this);
+            try { new JSONObject(page); } catch (JSONException e) { return; }
+            if (page.equals(d.kept.getString("page", ""))) return;
+            d.kept.edit().putString("page", page).apply();
+            WidgetData.WORK.execute(d::refresh);
+        }
+        /** Asks the launcher to add a widget for a spot. False when it cannot */
+        @JavascriptInterface public boolean addWidget(double lat, double lon, String name) {
+            AppWidgetManager m = getSystemService(AppWidgetManager.class);
+            if (!m.isRequestPinAppWidgetSupported() || !(Math.abs(lat) <= 85 && Math.abs(lon) <= 180)) return false;
+            String choice;
+            try { choice = new JSONObject().put("kind", "spot").put("name", name).put("lat", lat).put("lon", lon).toString(); } catch (JSONException e) { return false; }
+            new WidgetData(Main.this).kept.edit().putString("wanted", choice).putLong("wantedAt", System.currentTimeMillis()).apply();   // in case the launcher opens the setup itself
+            Intent then = new Intent(Widget.PINNED, null, Main.this, Widget.class).putExtra("choice", choice);
+            PendingIntent done = PendingIntent.getBroadcast(Main.this, 0, then, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));   // the launcher adds the widget's number
+            return m.requestPinAppWidget(new ComponentName(Main.this, Widget.class), null, done);
         }
         /** Ends a download, and leaves what was there before. Versions that have this go on with the screen off */
         @JavascriptInterface public void stopMap(String start) { keep.unask(start); }

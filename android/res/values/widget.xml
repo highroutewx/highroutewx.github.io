@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="widget_small">Temperature, wind and warnings at one spot</string>
+  <string name="widget_medium">The next 24 hours or 5 days at one spot</string>
+  <color name="paper">#ffffff</color>
+  <color name="ink">#10201a</color>
+  <color name="soft">#52665d</color>
+  <color name="rain">#1a6fc4</color>
+  <color name="snow">#6a3fc0</color>
+  <color name="mix">#b0308f</color>
+  <color name="bad">#c62828</color>
+  <color name="high">#b45309</color>
+  <color name="mild">#7a5c00</color>
+  <dimen name="round">16dp</dimen>
+</resources>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:background="@drawable/widget_back" android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="12dp" android:paddingTop="6dp" android:paddingBottom="6dp">
+<TextView android:id="@+id/name" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/soft" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false"  android:text="Berthoud Pass"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+<ImageView android:id="@+id/icon" android:layout_width="32dp" android:layout_height="32dp" android:importantForAccessibility="no"  android:src="@drawable/w_snowy"/>
+<TextView android:id="@+id/temp" android:layout_width="0dp" android:layout_height="wrap_content" android:textSize="26sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:textStyle="bold" android:layout_marginStart="6dp" android:text="21°" android:layout_weight="1"/>
+<ImageView android:id="@+id/badge" android:layout_width="24dp" android:layout_height="24dp" android:importantForAccessibility="no" android:visibility="gone" android:src="@drawable/w_warning"/>
+</LinearLayout>
+<TextView android:id="@+id/wind" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="12sp" android:textColor="@color/ink" android:maxLines="1" android:ellipsize="end" android:includeFontPadding="false" android:layout_marginTop="1dp" android:text="W 14, gusts 31 mph"/>
+<TextView android:id="@+id/note" android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="13sp" android:maxLines="3" android:ellipsize="end" android:textColor="@color/soft" android:visibility="gone"/>
+</LinearLayout>
