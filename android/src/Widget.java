@@ -5,10 +5,13 @@ import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.text.SpannableString;
 import android.text.format.DateFormat;
+import android.text.style.StyleSpan;
 import android.util.SizeF;
 import android.view.View;
 import android.widget.RemoteViews;
@@ -63,10 +66,11 @@ public class Widget extends AppWidgetProvider {
     /** All that a widget says, before its size matters */
     static final class Shown {
         final int widget; final long now, updated; final JSONObject choice; final WidgetData.Place place; final boolean metric, cm;
-        final List<Spot.Hour> hours; final List<WidgetData.Warning> warnings; final int danger;
+        final List<Spot.Hour> hours, whole; final List<WidgetData.Warning> warnings; final int danger;
         Shown(WidgetData d, int widget, long now) {
             this.widget = widget; this.now = now; choice = d.choice(widget); place = d.where(choice); metric = d.metric(); cm = d.cm();
-            hours = place == null ? new ArrayList<>() : d.forecast(place, now);
+            whole = place == null ? new ArrayList<>() : d.forecast(place, now - 25 * Spot.HOUR);
+            hours = new ArrayList<>(whole); hours.removeIf(h -> h.t < now - Spot.HOUR);   // whole: also the hours of today that are over
             warnings = place == null ? null : d.warnings(place, now);
             danger = place == null ? 0 : d.danger(place, now);
             updated = place == null ? 0 : d.file(place, "forecast").lastModified();
@@ -79,7 +83,7 @@ public class Widget extends AppWidgetProvider {
         RemoteViews v = new RemoteViews(c.getPackageName(), medium ? R.layout.widget_medium : R.layout.widget_small);
         // The launcher keeps the views of the last time, so all that comes and goes is set each time
         for (int id : new int[]{R.id.icon, R.id.temp, R.id.wind, R.id.name}) v.setViewVisibility(id, View.VISIBLE);
-        for (int id : medium ? new int[]{R.id.badge, R.id.note, R.id.alert, R.id.danger} : new int[]{R.id.badge, R.id.note}) v.setViewVisibility(id, View.GONE);
+        for (int id : medium ? new int[]{R.id.badge, R.id.note, R.id.alert, R.id.danger} : new int[]{R.id.badge, R.id.note, R.id.range, R.id.today}) v.setViewVisibility(id, View.GONE);
         if (medium) v.setViewVisibility(R.id.steps, View.VISIBLE);
         tint(c, v, R.id.note, "setTextColor", R.color.soft);
         if (s.place == null || s.hours.isEmpty()) {
@@ -103,7 +107,8 @@ public class Widget extends AppWidgetProvider {
         WidgetData.Warning worst = s.warnings == null || s.warnings.isEmpty() ? null : s.warnings.get(0);
         String alert = s.warnings == null ? "Warnings could not be checked" : worst == null ? "" : worst.title + (worst.until > 0 ? " until " + moment(c, worst.until, s.now) : "") + (s.warnings.size() > 1 ? ", " + (s.warnings.size() - 1) + " more" : "");
         int color = worst == null ? R.color.soft : worst.hard >= 3 ? R.color.bad : worst.hard == 2 ? R.color.high : R.color.mild;
-        v.setContentDescription(android.R.id.background, String.join(". ", s.place.name, Spot.temp(h.temp, s.metric) + " " + sky, wind, alert));
+        double[] day = Spot.range(s.whole, s.now, TimeZone.getDefault());
+        v.setContentDescription(android.R.id.background, String.join(". ", s.place.name, Spot.temp(h.temp, s.metric) + " " + sky, day == null ? "" : "High " + Spot.temp(day[0], s.metric) + ", low " + Spot.temp(day[1], s.metric), wind, alert));
 
         if (!medium) {
             boolean narrow = width < 150 * text;   // a badge says only that there is a warning; the words are where there is room
@@ -111,6 +116,15 @@ public class Widget extends AppWidgetProvider {
             v.setViewVisibility(R.id.wind, height >= (old ? 74 : 59) * text ? View.VISIBLE : View.GONE);
             v.setTextViewText(R.id.wind, narrow && !Double.isNaN(h.wind) ? (Double.isNaN(h.from) ? "Wind " : Spot.compass(h.from) + " ") + Spot.wind(h.wind, s.metric) + unit : wind);
             badge(c, v, worst, color, s.warnings == null);
+            // The day's high and low: beside the temperature, or in a line of their own, or where there is neither room in place of the wind
+            if (day != null) {
+                String high = "H " + Spot.temp(day[0], s.metric), least = "L " + Spot.temp(day[1], s.metric);
+                boolean beside = width >= 24 + 38 + 92 * text + (worst != null || s.warnings == null ? 24 : 0), line = !beside && height >= 90 * text;
+                v.setTextViewText(R.id.range, high + "\n" + least); v.setTextViewText(R.id.today, high + "  " + least);
+                v.setViewVisibility(R.id.range, beside ? View.VISIBLE : View.GONE);
+                v.setViewVisibility(R.id.today, beside ? View.GONE : View.VISIBLE);
+                if (!beside && !line) v.setViewVisibility(R.id.wind, View.GONE);
+            }
             if (!alert.isEmpty()) { v.setTextViewText(R.id.note, alert); tint(c, v, R.id.note, "setTextColor", color); v.setViewVisibility(R.id.note, height >= 122 * text ? View.VISIBLE : View.GONE); }
             return v;
         }
@@ -125,6 +139,7 @@ public class Widget extends AppWidgetProvider {
             v.setTextViewText(R.id.danger, "Avalanche danger: " + s.danger + " " + WidgetData.DANGER[s.danger]);
             tint(c, v, R.id.danger, "setTextColor", s.danger >= 4 ? R.color.bad : s.danger == 3 ? R.color.high : s.danger == 2 ? R.color.mild : R.color.soft);
             v.setViewVisibility(R.id.danger, View.VISIBLE);
+            room -= 19 * text;
         }
         boolean days = s.choice.optBoolean("days"), low = height < 127 * text;
         int most = Math.max(3, (int) ((width - 28) / ((days ? 48 : 40) * text)));
@@ -135,13 +150,22 @@ public class Widget extends AppWidgetProvider {
             String fell = Spot.amount(snowy ? p.snow : p.rain, snowy, s.cm);
             one.setTextViewText(R.id.when, days ? DateFormat.format("EEE", new Date(p.from)) : hour(c, p.from));
             one.setImageViewResource(R.id.icon, PICTURES[p.sky][days || p.day ? 0 : 1]);
-            one.setTextViewText(R.id.temp, days ? Spot.temp(p.high, s.metric) + " " + Spot.temp(p.low, s.metric) : Spot.temp(p.temp, s.metric));
+            one.setTextViewText(R.id.temp, days ? range(c, s, p, room >= 16 * text) : Spot.temp(p.temp, s.metric));
             one.setTextViewText(R.id.amount, fell);
             tint(c, one, R.id.amount, "setTextColor", p.sky == Spot.MIXED ? R.color.mix : snowy ? R.color.snow : R.color.rain);
             if (low) one.setViewVisibility(R.id.icon, View.GONE);
             v.addView(R.id.steps, one);
         }
         return v;
+    }
+
+    /** A day's high, bold, and low: named, one above the other, where there is room for a second line */
+    private static CharSequence range(Context c, Shown s, Spot.Part p, boolean tall) {
+        double[] day = Spot.range(s.whole, p.from + Spot.HOUR, TimeZone.getDefault());
+        String high = Spot.temp(day == null ? p.high : day[0], s.metric), low = Spot.temp(day == null ? p.low : day[1], s.metric);
+        SpannableString all = new SpannableString(tall ? "H " + high + "\nL " + low : high + " " + low);
+        all.setSpan(new StyleSpan(Typeface.BOLD), 0, all.length() - low.length() - (tall ? 3 : 1), 0);
+        return all;
     }
 
     /** Follows the phone's light and dark theme by itself where Android can, else from the next update on */

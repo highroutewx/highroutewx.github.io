@@ -17,10 +17,10 @@ final class Spot {
     static final class Part { long from; double low, high, temp, snow, rain; int sky; boolean day; }
 
     /** Each list has the hours of time (seconds): the blend's number, or the best model's where there is none. NaN where there is no number */
-    static List<Hour> read(long[] time, double[] temp, double[] water, double[] snow, double[] code, double[] wind, double[] gust, double[] from, double[] day, long now) {
+    static List<Hour> read(long[] time, double[] temp, double[] water, double[] snow, double[] code, double[] wind, double[] gust, double[] from, double[] day, long since) {
         List<Hour> out = new ArrayList<>();
         for (int i = 0; i < time.length; i++) {
-            if (time[i] * 1000 < now - HOUR || Double.isNaN(temp[i])) continue;
+            if (time[i] * 1000 < since - HOUR || Double.isNaN(temp[i])) continue;
             Hour h = new Hour();
             h.t = time[i] * 1000; h.temp = temp[i]; h.code = Double.isNaN(code[i]) ? -1 : (int) code[i];
             h.water = or0(water[i]); h.wind = wind[i]; h.gust = gust[i]; h.from = from[i]; h.day = !(day[i] == 0);
@@ -58,6 +58,15 @@ final class Spot {
             if (j - i > 2) out.add(part(null, all.subList(i, j)));
         }
         return out;
+    }
+    /** The highest and lowest of a whole calendar day, with its hours that are over. Null where there are none */
+    static double[] range(List<Hour> all, long t, TimeZone zone) {
+        Calendar c = Calendar.getInstance(zone);
+        Hour at = new Hour(); at.t = t;
+        int day = dayOf(c, at);
+        double low = Double.MAX_VALUE, high = -Double.MAX_VALUE;
+        for (Hour h : all) if (dayOf(c, h) == day) { low = Math.min(low, h.temp); high = Math.max(high, h.temp); }
+        return low > high ? null : new double[]{high, low};
     }
     private static int dayOf(Calendar c, Hour h) { c.setTimeInMillis(h.t - 1); return c.get(Calendar.YEAR) * 1000 + c.get(Calendar.DAY_OF_YEAR); }
 

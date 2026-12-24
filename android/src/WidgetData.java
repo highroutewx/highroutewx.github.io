@@ -114,7 +114,7 @@ final class WidgetData {
     // ---- What was kept of a spot
     File file(Place p, String what) { return new File(root, p.key() + "." + what); }
 
-    List<Spot.Hour> forecast(Place p, long now) {
+    List<Spot.Hour> forecast(Place p, long since) {
         try {
             JSONObject h = new JSONObject(Keep.read(file(p, "forecast"))).getJSONObject("hourly");
             JSONArray t = h.getJSONArray("time");
@@ -122,7 +122,7 @@ final class WidgetData {
             for (int i = 0; i < time.length; i++) time[i] = t.getLong(i);
             double[][] v = new double[ASKED.length][];
             for (int k = 0; k < v.length; k++) v[k] = numbers(h, ASKED[k], time.length);
-            return Spot.read(time, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], now);
+            return Spot.read(time, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], since);
         } catch (IOException | JSONException | RuntimeException none) { return Collections.emptyList(); }
     }
     private static final String[] ASKED = {"temperature_2m", "precipitation", "snowfall", "weather_code", "wind_speed_10m", "wind_gusts_10m", "wind_direction_10m", "is_day"};
@@ -204,7 +204,7 @@ final class WidgetData {
         for (Place p : want.values()) {
             String at = String.format(Locale.US, "%.4f,%.4f", p.lat, p.lon);
             if (old(p, "forecast", 50, now)) fine &= get(file(p, "forecast"), "https://api.open-meteo.com/v1/forecast?latitude=" + at.replace(",", "&longitude=") + "&hourly=" + String.join(",", ASKED)
-                + "&forecast_days=7&models=ncep_nbm_conus,best_match&timeformat=unixtime&wind_speed_unit=kn&temperature_unit=fahrenheit", "hourly");
+                + "&past_days=1&forecast_days=7&models=ncep_nbm_conus,best_match&timeformat=unixtime&wind_speed_unit=kn&temperature_unit=fahrenheit", "hourly");
             if (old(p, "us", 20, now)) fine &= get(file(p, "us"), "https://api.weather.gov/alerts/active?point=" + at, "features");
             if (north(p) && old(p, "canada", 20, now)) fine &= get(file(p, "canada"), "https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=en&limit=50&skipGeometry=true&bbox="
                 + String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", p.lon - 5e-4, p.lat - 5e-4, p.lon + 5e-4, p.lat + 5e-4), "features");

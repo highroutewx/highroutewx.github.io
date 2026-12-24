@@ -124,8 +124,14 @@ for _ in ids[-1:]:
     shell(f"am start -n {APP}/.WidgetSetup -a android.appwidget.action.APPWIDGET_CONFIGURE --ei appWidgetId {ids[-1]}"); time.sleep(4); look("widget-setup-again"); had = texts()
     check("the setup offers the route and the location", "Route: Berthoud" in had and any(t.startswith("My location") for t in had), str(had))
     tap("Next 5 days"); tap("Route: Berthoud"); tap("Save"); time.sleep(3); shell("input keyevent 3"); time.sleep(3); byday = lambda got: "Berthoud" in got and sum(t in ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun") for t in got) >= 3; got = shows(byday); look("widget-days")
+    flat = " ".join(got).replace("&#10;", " ").replace("\n", " "); check("each day has its high and low", len(re.findall(r"(?:H )?-?\d+\u00b0 (?:L )?-?\d+\u00b0", flat)) >= 3, flat)
     check("it follows the route, by day", byday(got), str(got)); print(shell("logcat -d -s HighRouteWidget AndroidRuntime"))
     shell("cmd uimode night yes"); time.sleep(5); look("widget-night"); shell("cmd uimode night no"); time.sleep(3)
+    try:   # made narrow with the home screen's own handles, for a picture of the small one
+        box = [int(n) for n in re.search(r'resource-id="android:id/background"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("uiautomator dump /sdcard/u.xml; cat /sdcard/u.xml")).groups()]; x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+        shell(f"input swipe {x} {y} {x} {y} 1500"); time.sleep(2); shell(f"input swipe {box[2]} {y} {x} {y} 1200"); time.sleep(2); shell("input keyevent 3"); time.sleep(4); print("small:", texts()); look("widget-small")
+        shell(f"input swipe {(box[0] + x) // 2} {y} {(box[0] + x) // 2} {y} 1500"); time.sleep(2); shell(f"input swipe {x} {y} {box[2]} {y} 1200"); time.sleep(2); shell("input keyevent 3"); time.sleep(3)
+    except Exception as no: print("no small widget:", no)
     tap("Berthoud"); time.sleep(8); look("widget-tapped"); check("a tap opens the spot's full forecast", APP in front() and until("document.getElementById('detail').open&&location.hash.startsWith('#spot=39.798')", 20), str(page("location.hash")))
     check("the widget's job is planned", "WidgetJob" in shell("dumpsys jobscheduler")); page("document.getElementById('detail').close()")
 start(); time.sleep(2)
