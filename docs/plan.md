@@ -145,6 +145,7 @@ Levels: cold from a wind chill of -18 °F (dangerous from -35), heat from a heat
 - On routes: none among trees (under 50% open), the estimate only in open terrain or on a ridge; where whiteout or blizzard is listed, that alone.
 - "Wind may have loaded these slopes.": added to the avalanche rows where a slope that is not all in the trees has blowing snow, by the rule for ridges, at that time or in the 24 hours before. It never changes a danger level, and does not name directions.
 - The forecast is asked for with the 3 days before it. The National Weather Service as a backup has no past: then only the snow it still forecasts counts.
+- The service's answers are kept in the page for 2 days, for use without a connection.
 
 ## Storage and servers
 

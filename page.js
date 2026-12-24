@@ -17,6 +17,13 @@ const request = async (url, kind = "json", again = true) => {   // a request tha
   if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]()
 };
 
+// The weather service's blowing snow at some places (backup.blowingAt). The last answers are kept for 2 days, for when there is no connection
+async function blowingAt(places) {
+  const NAME = "highroute.blowing", key = p => `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`, now = Date.now(); let had = {}; try { had = Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(NAME)) ?? {}).filter(([, v]) => now - v.at < 48 * 36e5)) } catch { }
+  const got = offline.off() ? places.map(() => null) : await backup.blowingAt(places, u => fetched(u)); places.forEach((p, i) => { if (got[i]) { delete had[key(p)]; had[key(p)] = { at: now, blow: got[i] } } });
+  try { localStorage.setItem(NAME, JSON.stringify(Object.fromEntries(Object.entries(had).slice(-200)))) } catch { } return places.map((p, i) => got[i] ?? had[key(p)]?.blow ?? null);
+}
+
 const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 20, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);
 map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; map.createPane("air").style.cssText = "z-index:288;pointer-events:none"; map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";

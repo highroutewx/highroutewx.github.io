@@ -83,7 +83,7 @@ page("""(()=>{const d=new Date();d.setDate(d.getDate()+1);d.setHours(8,0,0,0);co
   localStorage.setItem('highroute-routes',JSON.stringify({open:'trial1',routes:[{id:'trial1',name:'Berthoud',type:'hike',pace:'normal',start:+d,points:[{id:'p1',lat:a[0],lon:a[1]},{id:'p2',lat:b[0],lon:b[1],line:[a,b],how:'straight'}]}]}));
   set.mode='route';set.at=[...a,13];keep();location.reload()})()"""); time.sleep(15)
 OPEN = "(()=>{const b=[...document.querySelectorAll('#plan button')].find(b=>b.textContent==='Forecast');b?.click();return !!b})()"
-READY = "/On the way/.test(document.getElementById('trip').textContent)&&!/Working out/.test(document.getElementById('trip').textContent)"
+READY = "/On the way/.test(document.getElementById('trip').textContent)&&!/Working out|Checking for/.test(document.getElementById('trip').textContent)"
 WORDS = "JSON.stringify([...document.querySelectorAll('#trip .wx, #trip .risk, #trip .alert summary')].map(e=>e.textContent))"
 opened = page(OPEN) is True and until(READY, 60)
 if not opened: print("the weather service did not answer, trying again:", page("(()=>{const b=[...document.querySelectorAll('#trip button')].find(b=>b.textContent==='Try again');b?.click();return !!b})()")); opened = until(READY, 60)
@@ -127,6 +127,9 @@ for _ in ids[-1:]:
     flat = " ".join(got).replace("&#10;", " ").replace("\n", " "); check("each day has its high and low", len(re.findall(r"(?:H )?-?\d+\u00b0 (?:L )?-?\d+\u00b0", flat)) >= 3, flat)
     check("it follows the route, by day", byday(got), str(got)); print(shell("logcat -d -s HighRouteWidget AndroidRuntime"))
     shell("cmd uimode night yes"); time.sleep(5); look("widget-night"); shell("cmd uimode night no"); time.sleep(3)
+    for _ in range(3):   # the launcher starts anew with its first page, the widget can be on the next
+        if "Berthoud" in texts(): break
+        shell("input swipe 900 1100 150 1100 300"); time.sleep(2)
     try:   # made narrow with the home screen's own handles, for a picture of the small one
         box = [int(n) for n in re.search(r'resource-id="android:id/background"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("uiautomator dump /sdcard/u.xml; cat /sdcard/u.xml")).groups()]; x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
         shell(f"input swipe {x} {y} {x} {y} 1500"); time.sleep(2); shell(f"input swipe {box[2]} {y} {x} {y} 1200"); time.sleep(2); shell("input keyevent 4"); time.sleep(4); print("small:", texts()); look("widget-small")
@@ -160,7 +163,7 @@ if new:
     (out / "map-rain.jpg").write_bytes(adb("exec-out", f"run-as {APP} cat no_backup/widget/map{new[-1]}.jpg", raw=True))
     shell(f"am start -n {APP}/.Main -a android.intent.action.VIEW -d 'highroute://widget/{new[-1]}?map=39.7980,-105.7770,8,rain'"); time.sleep(5)
     check("a tapped map opens the same map", until("set.mode==='forecast'&&set.ahead==='rain'&&map.getZoom()===8&&Math.abs(map.getCenter().lng+105.777)<.05", 20), str(page("JSON.stringify([set.mode,set.ahead,map.getZoom(),map.getCenter()])"))); look("map-tapped")
-    page("[...document.querySelectorAll('#mode button')][0].click()")
+    page("[...document.querySelectorAll('#mode button')][2].click()")   # back to the route, for what follows
 start(); time.sleep(2)
 
 # Without a connection

@@ -261,8 +261,8 @@ async function avalanchesOf(from) {
 }
 // Blowing snow, after the forecast itself, which does not wait for it
 async function windsOf(mine, spots, got) {
-  const tracks = got.map(a => FC.readSpot(a, mine.asked - drift.DAYS * 24 * HOUR).hours), ask = offline.off() ? [] : spots.map((_, i) => i).filter(i => !got[i].nws && drift.cold(tracks[i])), blow = got.map(a => a.blow ?? null);
-  if (ask.length) (await backup.blowingAt(ask.map(i => spots[i]), u => fetched(u))).forEach((b, k) => { blow[ask[k]] = b }); mine.winds = tracks.map((t, i) => drift.place(t, blow[i], mine.asked)); if (weatherAt === mine) show();
+  const tracks = got.map(a => FC.readSpot(a, mine.asked - drift.DAYS * 24 * HOUR).hours), ask = spots.map((_, i) => i).filter(i => !got[i].nws && drift.cold(tracks[i])), blow = got.map(a => a.blow ?? null);
+  if (ask.length) (await blowingAt(ask.map(i => spots[i]))).forEach((b, k) => { blow[ask[k]] = b }); mine.winds = tracks.map((t, i) => drift.place(t, blow[i], mine.asked)); if (weatherAt === mine) show();
 }
 async function study() {
   if (!more || !list || !planning() || land && Date.now() - land.at < 30 * MINUTE) return; const mine = ++turnLand, from = list; if (from.at(-1).d > LONGEST) { land = { at: Date.now(), long: true }; return show() }
