@@ -10,3 +10,7 @@ eq([B.code([{ coverage: "chance", weather: "rain" }], 60, 0, 0), B.code([{ cover
   let main = 0; await B.through(url, async () => { main++; throw no }, get, T + 10 * 6e4); eq(main, 0); eq(await B.through(url, async () => { main++; return "main" }, get, T + 31 * 6e4), "main"); eq(main, 1);
   await assert.rejects(B.through(F.spot(51, -115), async () => { throw no }, get, T + 40 * 6e4), /429/); console.log("ok, the backup");   // outside the US: Open-Meteo's own refusal
 })();
+{ // blowing snow, as the service writes it
+  const km = value => ({ unitCode: "wmoUnit:km", value }), w = (coverage, visibility = km(null), intensity = null) => [{ coverage, weather: "blowing_snow", intensity, visibility, attributes: [] }], of = value => B.blowing({ properties: { weather: { values: [v(0, 6, value), v(6, 4, [])] } } });
+  eq(of(w("definite", km(.402336))).list.map(q => [(q[1] - q[0]) / H, ...q.slice(2)]), [[6, 3, true, 402.336]]); eq((of([]).until - T) / H, 10); eq(["patchy", "areas", "definite", "chance"].map(c => of(w(c)).list[0].slice(2, 4)), [[1, true], [1, true], [2, true], [1, false]]); eq(of(w("areas", km(.8))).list[0][2], 2); eq(B.blowing({ properties: {} }), null);
+}
