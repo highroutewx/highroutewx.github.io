@@ -16,7 +16,7 @@ const fetched = async (url, kind = "json", again = true) => {   // a request tha
   if (!r.ok) throw Error(r.status); return offline.heard(r)[kind]()
 };
 
-const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 18, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
+const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 20, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);
 map.attributionControl.setPrefix(false); L.control.scale({ position: "bottomright" }).addTo(map);
 map.createPane("satellite").style.cssText = "z-index:285;pointer-events:none"; map.createPane("air").style.cssText = "z-index:288;pointer-events:none"; map.createPane("fronts").style.cssText = "z-index:350;pointer-events:none";
 ["recent", "depth", "cover", "warnings", "radar", "lightning"].forEach((p, i) => { map.createPane(p).style.cssText = `z-index:${290 + i * 10};pointer-events:none` });
@@ -179,7 +179,7 @@ const Squares = L.GridLayer.extend({
 });
 function snowTiles(hours, end) {
   if (snowing?.options.hours === hours && snowing.options.end === end && !snowing.bad) return;
-  snowing?.remove(); const layer = snowing = new Squares({ hours, end, pane: "recent", opacity: .9, minZoom: 3, maxZoom: 18, maxNativeZoom: W.snow.zoom });
+  snowing?.remove(); const layer = snowing = new Squares({ hours, end, pane: "recent", opacity: .9, minZoom: 3, maxZoom: 20, maxNativeZoom: W.snow.zoom });
   layer.on("tileerror", () => { layer.bad = true; if (snowing === layer) trouble("snow", "Some snowfall could not be loaded.") }); layer.addTo(map);
 }
 function recent() {
@@ -196,7 +196,7 @@ let deepLook = null, deepTiles = null;
 const snowInfo = () => hold("snow", async () => { const i = await fetched(W.snow.info); if (!i.past?.days.includes(1)) throw Error("no snow"); return i });
 const drawDepth = still("depth", "depth", .9, async v => {
   const info = await snowInfo(); if (!live("depth")) return []; deepLook = info; depthKey();
-  if (!info.depth) throw Error("no depth"); if (deepTiles?.options.end !== info.depth || deepTiles.bad) { deepTiles?.remove(); trouble("deep"); const layer = deepTiles = new Squares({ hours: "depth", end: info.depth, pane: "depth", opacity: .9, minZoom: 3, maxZoom: 18, maxNativeZoom: W.snow.zoom }); layer.on("tileerror", () => { layer.bad = true; if (deepTiles === layer) trouble("deep", WHAT.depth) }); layer.addTo(map) }
+  if (!info.depth) throw Error("no depth"); if (deepTiles?.options.end !== info.depth || deepTiles.bad) { deepTiles?.remove(); trouble("deep"); const layer = deepTiles = new Squares({ hours: "depth", end: info.depth, pane: "depth", opacity: .9, minZoom: 3, maxZoom: 20, maxNativeZoom: W.snow.zoom }); layer.on("tileerror", () => { layer.bad = true; if (deepTiles === layer) trouble("deep", WHAT.depth) }); layer.addTo(map) }
   if (!W.beyond(v)) return []; const grids = await Promise.all(W.depthCoverages(v).map(async u => forecast.whole(await kept(u + "&at=" + Math.floor(Date.now() / 36e5), () => fetched(u, "arrayBuffer"))))); if (!live("depth")) return [];
   const c = Object.assign(document.createElement("canvas"), { width: v.size[0], height: v.size[1] }); c.getContext("2d").putImageData(new ImageData(W.depthPicture(grids, v, info.bands, info.colors), ...v.size), 0, 0); return [URL.createObjectURL(await new Promise(r => c.toBlob(r)))];
 });

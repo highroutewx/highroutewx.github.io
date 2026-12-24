@@ -1,11 +1,11 @@
 // What lies under the weather: the base maps and their menu, and roads, names and contour lines over the pictures. The same choices as in Snow Stake
 "use strict";
 (() => {
-const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 18, maxNativeZoom: 16, ...more });   // the map zooms in further than the pictures go: there they are enlarged
+const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 20, maxNativeZoom: 16, ...more });   // the map zooms in further than the pictures go: there they are enlarged
 for (const k of ["features", "contours", "paths"]) if (set[k] === undefined) set[k] = true;
 // Aerial photos of the states, 1 to 2 feet a pixel: drawn by the server for each square, so only where the ready squares end. On fine screens at twice the size
 const fine = devicePixelRatio > 1, box = ({ x, y, z }) => { const r = 20037508.342789, s = 2 * r / 2 ** z; return [x * s - r, r - (y + 1) * s, (x + 1) * s - r, r - y * s].join() };
-const sharp = () => sheet("https://imagery.geoplatform.gov/iipp/rest/services/NAIP/NAIP_plus/ImageServer/exportImage?bbox={box}&bboxSR=3857&imageSR=3857&size={px},{px}&format=jpg&f=image", { box, px: fine ? 512 : 256, zIndex: 3, minZoom: fine ? 16 : 17, maxNativeZoom: 18, updateWhenZooming: false, bounds: [[24, -125], [49.4, -66.5]], attribution: "USDA NAIP, GeoPlatform" });
+const sharp = () => sheet("https://imagery.geoplatform.gov/iipp/rest/services/NAIP/NAIP_plus/ImageServer/exportImage?bbox={box}&bboxSR=3857&imageSR=3857&size={px},{px}&format=jpg&f=image", { box, px: fine ? 512 : 256, zIndex: 3, minZoom: fine ? 16 : 17, maxNativeZoom: fine ? 18 : 19, updateWhenZooming: false, bounds: [[24, -125], [49.4, -66.5]], attribution: "USDA NAIP, GeoPlatform" });
 const BASE = {
   terrain: ["Terrain", () => [sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", maxNativeZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })]],
   usgs: ["USGS topo", () => [sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })]],
@@ -168,7 +168,7 @@ document.addEventListener("connection", base); document.addEventListener("units"
 // drawn by features.js for Canada, as in Snow Stake. Until they have loaded, or if they cannot, the other one stays
 map.createPane("usgs").style.cssText = "z-index:202;pointer-events:none";
 const CANADA = new Set("AB BC MB NB NL NS ON PE QC SK YT NT NU".split(" ")), NOTHING = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-let shapes = null, shapesFile = null, usgs = null, north = null, northAsked = null; const states = {};
+let shapes = null, shapesFile = null, usgs = null; const drawn = {}, drawnAsked = {}; const states = {};
 const inside = (rings, x, y) => { let is = false; for (const r of rings) { let a = 0, b = 0; for (let i = 0; i < r.length; i += 2) { a += r[i]; b += r[i + 1] } let p = a, q = b; a = b = 0; for (let i = 0; i < r.length; i += 2) { a += r[i]; b += r[i + 1]; if (b > y !== q > y && x < (p - a) * (y - b) / (q - b) + a) is = !is; p = a; q = b } } return is };
 function stateAt(lat, lon) {   // simplified borders can leave gaps of about 100 m
   if (!shapes) return null; const key = `${lat.toFixed(4)},${lon.toFixed(4)}`; if (key in states) return states[key];
@@ -176,16 +176,19 @@ function stateAt(lat, lon) {   // simplified borders can leave gaps of about 100
   return states[key] = null;
 }
 const Usgs = L.TileLayer.extend({ getTileUrl(c) { const n = 2 ** this._tileZoom, s = stateAt(Math.atan(Math.sinh(Math.PI * (1 - 2 * (c.y + .5) / n))) * 180 / Math.PI, (c.x + .5) / n * 360 - 180); return s && !CANADA.has(s) ? L.TileLayer.prototype.getTileUrl.call(this, c) : NOTHING } });
-const inFeet = () => set.base === "terrain" && !set.meters && !offline.off() && map.getZoom() >= 10;
+const inFeet = () => set.base === "terrain" && !set.meters && !offline.off() && map.getZoom() >= 10, closeUp = () => set.base === "terrain" && !offline.off() && map.getZoom() >= 18;   // close up the pictures would only be enlarged: the drawn map takes their place everywhere
 const canada = () => { const b = map.getBounds(); for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) if (CANADA.has(stateAt(b.getSouth() + (b.getNorth() - b.getSouth()) * i / 4, b.getWest() + (b.getEast() - b.getWest()) * j / 4))) return true; return false };
 async function feet() {
-  if (!inFeet()) { usgs?.remove(); if (north && map.hasLayer(north)) { north.remove(); map.attributionControl.removeAttribution(STORED) } return }
+  const wanted = () => closeUp() || inFeet() && !!shapes && canada() ? set.meters ? "m" : "ft" : null;
+  const fit = () => { const unit = wanted(); for (const u in drawn) if (u !== unit && map.hasLayer(drawn[u])) { drawn[u].remove(); map.attributionControl.removeAttribution(STORED) } if (drawn[unit] && !map.hasLayer(drawn[unit])) { drawn[unit].addTo(map); map.attributionControl.addAttribution(STORED) } };
+  if (!inFeet()) usgs?.remove(); fit();
   try {
-    if (!shapes) { shapes = await (shapesFile ??= fetched("https://snowstake.github.io/ski/regions.json").catch(e => { shapesFile = null; throw e })); if (!inFeet()) return }
-    usgs ??= new Usgs("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { pane: "usgs", className: "gray", minZoom: 10, maxZoom: 18, maxNativeZoom: 16, attribution: "USGS The National Map" }); if (!map.hasLayer(usgs)) usgs.addTo(map);
-    const show = canada(); if (show) { north ??= await (northAsked ??= drawing().then(() => featureLayer.feet("kept", "ft")).catch(e => { northAsked = null; throw e })) } if (!north) return; const on = inFeet() && canada();
-    if (on && !map.hasLayer(north)) { north.addTo(map); map.attributionControl.addAttribution(STORED) } else if (!on && map.hasLayer(north)) { north.remove(); map.attributionControl.removeAttribution(STORED) }
+    if (inFeet()) {
+      if (!shapes) shapes = await (shapesFile ??= fetched("https://snowstake.github.io/ski/regions.json").catch(e => { shapesFile = null; throw e }));
+      usgs ??= new Usgs("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { pane: "usgs", className: "gray", minZoom: 10, maxZoom: 17, maxNativeZoom: 16, attribution: "USGS The National Map" }); if (inFeet() && !map.hasLayer(usgs)) usgs.addTo(map);
+    }
   } catch { }
+  try { const unit = wanted(); if (unit) drawn[unit] ??= await (drawnAsked[unit] ??= drawing().then(() => featureLayer.feet("kept", unit)).catch(e => { drawnAsked[unit] = null; throw e })); fit() } catch { }
 }
 map.on("moveend", feet); document.addEventListener("units", feet);
 
