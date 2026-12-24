@@ -18,10 +18,10 @@ const request = async (url, kind = "json", again = true) => {   // a request tha
 };
 
 // The weather service's blowing snow at some places (backup.blowingAt). The last answers are kept for 2 days, for when there is no connection
-async function blowingAt(places) {
+async function blowingAt(places, known = []) {   // known: what came with the forecast; undefined where it is to be asked for
   const NAME = "highroute.blowing", key = p => `${p.lat.toFixed(3)},${p.lon.toFixed(3)}`, now = Date.now(); let had = {}; try { had = Object.fromEntries(Object.entries(JSON.parse(localStorage.getItem(NAME)) ?? {}).filter(([, v]) => now - v.at < 48 * 36e5)) } catch { }
-  const got = offline.off() ? places.map(() => null) : await backup.blowingAt(places, u => fetched(u)); places.forEach((p, i) => { if (got[i]) { delete had[key(p)]; had[key(p)] = { at: now, blow: got[i] } } });
-  try { localStorage.setItem(NAME, JSON.stringify(Object.fromEntries(Object.entries(had).slice(-200)))) } catch { } return places.map((p, i) => got[i] ?? had[key(p)]?.blow ?? null);
+  const got = places.map((_, i) => known[i] ?? null), ask = places.map((_, i) => i).filter(i => known[i] === undefined); if (ask.length && !offline.off()) (await backup.blowingAt(ask.map(i => places[i]), u => fetched(u))).forEach((b, k) => { got[ask[k]] = b }); places.forEach((p, i) => { if (got[i]) { delete had[key(p)]; had[key(p)] = { at: now, blow: got[i] } } });
+  try { localStorage.setItem(NAME, JSON.stringify(Object.fromEntries(Object.entries(had).slice(-200)))) } catch { } return places.map((p, i) => got[i] ?? (known[i] === undefined ? had[key(p)]?.blow : null) ?? null);
 }
 
 const map = L.map("map", { zoomControl: false, minZoom: 3, maxZoom: 20, worldCopyJump: true }).setView(set.at.slice(0, 2), set.at[2]);

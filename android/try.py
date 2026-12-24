@@ -127,16 +127,20 @@ for _ in ids[-1:]:
     flat = " ".join(got).replace("&#10;", " ").replace("\n", " "); check("each day has its high and low", len(re.findall(r"(?:H )?-?\d+\u00b0 (?:L )?-?\d+\u00b0", flat)) >= 3, flat)
     check("it follows the route, by day", byday(got), str(got)); print(shell("logcat -d -s HighRouteWidget AndroidRuntime"))
     shell("cmd uimode night yes"); time.sleep(5); look("widget-night"); shell("cmd uimode night no"); time.sleep(3)
-    for _ in range(3):   # the launcher starts anew with its first page, the widget can be on the next
-        if "Berthoud" in texts(): break
-        shell("input swipe 900 1100 150 1100 300"); time.sleep(2)
+    def turn():   # to the widget's page: the launcher can start anew with its first one
+        for _ in range(3):
+            if "Berthoud" in texts(): break
+            shell("input swipe 900 1100 150 1100 300"); time.sleep(2)
+    turn(); tap("Berthoud"); time.sleep(8); look("widget-tapped"); check("a tap opens the spot's full forecast", APP in front() and until("document.getElementById('detail').open&&location.hash.startsWith('#spot=39.798')", 20), str(page("location.hash")))
+    page("document.getElementById('detail').close()")
     try:   # made narrow with the home screen's own handles, for a picture of the small one
-        box = [int(n) for n in re.search(r'resource-id="android:id/background"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("uiautomator dump /sdcard/u.xml; cat /sdcard/u.xml")).groups()]; x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
-        shell(f"input swipe {x} {y} {x} {y} 1500"); time.sleep(2); shell(f"input swipe {box[2]} {y} {x} {y} 1200"); time.sleep(2); shell("input keyevent 4"); time.sleep(4); print("small:", texts()); look("widget-small")
-        shell(f"input swipe {(box[0] + x) // 2} {y} {(box[0] + x) // 2} {y} 1500"); time.sleep(2); shell(f"input swipe {x} {y} {box[2]} {y} 1200"); time.sleep(2); shell("input keyevent 4"); time.sleep(3)
+        shell("input keyevent 3"); time.sleep(3); turn(); full = texts(); box = [int(n) for n in re.search(r'resource-id="android:id/background"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("cat /sdcard/u.xml")).groups()]; x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
+        for _ in range(3):   # the first touch only closes the tip about the settings
+            shell(f"input swipe {x} {y} {x} {y} 1200"); time.sleep(2); shell(f"input swipe {box[2]} {y} {box[0] + (box[2] - box[0]) * 45 // 100} {y} 1500"); time.sleep(2); shell(f"input tap {x} 1500"); time.sleep(5); got = texts()
+            if "Berthoud" in got and "Mon" not in got: break
+        print("small:", got); look("widget-small")
     except Exception as no: print("no small widget:", no)
-    tap("Berthoud"); time.sleep(8); look("widget-tapped"); check("a tap opens the spot's full forecast", APP in front() and until("document.getElementById('detail').open&&location.hash.startsWith('#spot=39.798')", 20), str(page("location.hash")))
-    check("the widget's job is planned", "WidgetJob" in shell("dumpsys jobscheduler")); page("document.getElementById('detail').close()")
+    check("the widget's job is planned", "WidgetJob" in shell("dumpsys jobscheduler"))
 start(); time.sleep(2)
 
 # The map widget: where the launcher puts it does not matter, so its picture is read from the app's own files
@@ -174,7 +178,8 @@ check("the route opens there too", page(OPEN) is True and until(READY, 40)); tim
 said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
 WATER = "Some hazards may be missing: water levels at stream crossings could not be loaded."   # not kept for offline use, and the page says so
 check("nothing else of the route is missing", "could not be" not in page("document.getElementById('trip').textContent").replace(WATER, ""), page("document.getElementById('trip').textContent")[:600])
-check("the same hazards as with a connection", [t for t in json.loads(gone)[1:] if t != WATER] == [t for t in json.loads(online)[1:] if t != WATER], f"{online} {gone}")
+told = lambda s: [t.split(" Wind may have loaded")[0] for t in json.loads(s)[1:] if t != WATER and not t.startswith("Blowing snow possible")]   # our estimate depends on which service gave the forecast
+check("the same hazards as with a connection", told(gone) == told(online), f"{online} {gone}")
 check("with its contour lines", until("(()=>{const l=Object.values(map._layers).find(l=>l.getMaplibreMap);return !!l&&l.getMaplibreMap().queryRenderedFeatures({layers:['contour']}).length>5})()", 30))
 check("the kept map is drawn", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 1)
 got = page("""(async()=>{const work=`onmessage=async e=>postMessage(await Promise.all(e.data.map(u=>fetch(u).then(async r=>[r.status,(await r.arrayBuffer()).byteLength],()=>'fails'))))`,at=(z,x,y)=>`${z}/${x}/${y}`;
