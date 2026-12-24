@@ -3,11 +3,14 @@
 (() => {
 const DAY = 864e5, SENTINEL = "https://planetarycomputer.microsoft.com/api/", sheet = (url, more) => L.tileLayer(url, { zIndex: 1, maxZoom: 18, maxNativeZoom: 16, ...more });   // the map zooms in further than the pictures go: there they are enlarged
 for (const k of ["features", "contours", "paths"]) if (set[k] === undefined) set[k] = true;
+// Aerial photos of the states, 1 to 2 feet a pixel: drawn by the server for each square, so only where the ready squares end. On fine screens at twice the size
+const fine = devicePixelRatio > 1, box = ({ x, y, z }) => { const r = 20037508.342789, s = 2 * r / 2 ** z; return [x * s - r, r - (y + 1) * s, (x + 1) * s - r, r - y * s].join() };
+const sharp = () => sheet("https://imagery.geoplatform.gov/iipp/rest/services/NAIP/NAIP_plus/ImageServer/exportImage?bbox={box}&bboxSR=3857&imageSR=3857&size={px},{px}&format=jpg&f=image", { box, px: fine ? 512 : 256, zIndex: 3, minZoom: fine ? 16 : 17, maxNativeZoom: 18, updateWhenZooming: false, bounds: [[24, -125], [49.4, -66.5]], attribution: "USDA NAIP, GeoPlatform" });
 const BASE = {
   terrain: ["Terrain", () => [sheet("https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png", { className: "gray", maxNativeZoom: 17, attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>, <a href="https://opentopomap.org">OpenTopoMap</a> (CC-BY-SA)' })]],
   usgs: ["USGS topo", () => [sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSTopo/MapServer/tile/{z}/{y}/{x}", { attribution: "USGS The National Map" })]],
   photo: ["Satellite", () => [sheet("https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg", { maxNativeZoom: 15, attribution: '<a href="https://cloudless.eox.at">EOxCloudless</a> by EOX (Copernicus Sentinel data 2016)' }),
-    sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", { zIndex: 2, minZoom: 10, bounds: [[24, -125], [49.4, -66.5]], attribution: "USGS The National Map" })]],
+    sheet("https://basemap.nationalmap.gov/arcgis/rest/services/USGSImageryOnly/MapServer/tile/{z}/{y}/{x}", { zIndex: 2, minZoom: 10, bounds: [[24, -125], [49.4, -66.5]], attribution: "USGS The National Map" }), sharp()]],
   snow: ["Recent satellite", () => []] };
 if (!BASE[set.base]) set.base = "terrain";
 const pictures = () => !offline.off() && (set.base === "photo" || set.base === "snow"), ground = L.layerGroup().addTo(map);
