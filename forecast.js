@@ -102,6 +102,11 @@ globalThis.forecast = (() => {
     rain: [v => v < .02 ? 1 : byte(2 + 16 * Math.log2(v / .02)), b => b < 2 ? 0 : .02 * 2 ** ((b - 2) / 16)], kind: [v => v + 1, b => b - 1], wind: [v => byte(1 + v), b => b - 1],
     from: [v => 1 + Math.round((v % 360 + 360) % 360 / 6) % 60, b => (b - 1) * 6], temp: [v => byte(1 + v + 80), b => b - 81], part: [v => byte(1 + v / 4), b => (b - 1) * 4], index: [v => byte(1 + v / 2), b => (b - 1) * 2],
   };
+  /** Four sums of 6 hours as one map of a day: [strength, kind], as if it fell in 10 of the hours, in the kind that brings the most water */
+  function day(parts) {
+    const n = parts[0][0].length, sum = new Float32Array(n).fill(NaN), kind = new Float32Array(n).fill(NaN), by = new Float32Array(4);
+    for (let i = 0; i < n; i++) { by.fill(0); let any = false; for (const [a, b] of parts) if (a[i] === a[i]) { any = true; by[b[i] === b[i] ? b[i] : 0] += a[i] * 6 } if (!any) continue; sum[i] = (by[0] + by[1] + by[2] + by[3]) / 10; kind[i] = by.indexOf(Math.max(...by)) } return [sum, kind];
+  }
   const PLANES = { rain: ["rain", "kind"], wind: ["wind", "from"], temp: ["temp"], storm: ["part"], sky: ["part"], air: ["index"], smoke: ["rain"] };
   function shrink(kind, values, cols, rows, n = TINY.times) {   // the average of 3 by 3 cells; the kind that brings the most water; the direction that most of the wind has
     const wide = Math.ceil(cols / n), high = Math.ceil(rows / n), planes = PLANES[kind].map(() => new Uint8Array(wide * high)), [a, b] = values;
@@ -243,5 +248,5 @@ globalThis.forecast = (() => {
     const part = hours.slice(0, count), chances = part.map(h => h.storm).filter(v => v !== null), sum = k => part.reduce((a, h) => a + h[k], 0);
     return { snow: sum("snow"), rain: part.reduce((a, h) => a + Math.max(0, h.water - (h.kind === 2 ? h.water : Math.min(h.water, h.snow / .7))), 0), storm: chances.length >= part.length * .9 && part.length >= count * .9 ? Math.max(...chances) : null, whole: part.length >= count * .9 };
   }
-  return { AREAS, KINDS, TEMPS, WINDS, STORMS, SKIES, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, TINY, PLANES, shrink, unshrink, tinyAt, tiny, flat, wideOf, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, fileSizes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
+  return { AREAS, KINDS, TEMPS, WINDS, STORMS, SKIES, PARTS, CANADA, OUTLOOKS, WORDS, HOUR, lzw, head, block, open, places, sample, TINY, PLANES, day, shrink, unshrink, tinyAt, tiny, flat, wideOf, cellsOf, keys, folder, list, versions, runsBefore, fileTimes, fileSizes, steps, span, coverage, whole, spread, kindOf, readBlend, readCanada, join, level, paint, warm, outlook, readOutlook, outlookAt, spot, along, official, readSpot, total };
 })();

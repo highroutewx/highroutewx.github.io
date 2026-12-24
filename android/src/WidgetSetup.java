@@ -7,6 +7,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.RadioButton;
 import android.widget.RadioGroup;
@@ -21,7 +22,9 @@ import org.json.JSONObject;
 
 /** Asks which spot a widget follows, when it is added and later from the widget's own menu */
 public class WidgetSetup extends Activity {
-    static final int HOURS = 10_000, DAYS = 10_001;   // apart from the places' numbers, as Android keeps the choices by number when the phone is turned
+    static final int HOURS = 10_000, DAYS = 10_001, LAYER = 10_010, AREA = 10_020, EVERY = 10_030, WIFI = 10_040;   // apart from the places' numbers, as Android keeps the choices by number when the phone is turned
+    static final String[] LAYERS = {"radar", "rain", "temp"};
+    static final int[] KM = {120, 300, 800}, MINUTES = {30, 60, 180};
     int widget;
     WidgetData data;
     LinearLayout box;
@@ -48,9 +51,21 @@ public class WidgetSetup extends Activity {
 
         JSONObject was = data.choice(widget);
         try { if (was.length() == 0 && System.currentTimeMillis() - data.kept.getLong("wantedAt", 0) < 10 * WidgetData.MINUTE) was = new JSONObject(data.kept.getString("wanted", "{}")); } catch (JSONException none) { }
-        RadioGroup when = group("Where there is room", true), where = group("Place", false);
-        radio(when, HOURS, "Next 24 hours"); radio(when, DAYS, "Next 5 days");
-        when.check(was.optBoolean("days") ? DAYS : HOURS);
+        boolean map = false; for (int w : WidgetData.maps(this)) map |= w == widget;
+        RadioGroup when = null, layer = null, area = null, every = null; CheckBox wifi = null;
+        if (map) {
+            layer = group("Map", false); radio(layer, LAYER, "Radar"); radio(layer, LAYER + 1, "Rain and snow, next 24 hours"); radio(layer, LAYER + 2, "Temperature");
+            layer.check(LAYER + java.util.Arrays.asList(LAYERS).indexOf(WidgetMap.layer(was)));
+            area = group("Area", true); radio(area, AREA, "Near"); radio(area, AREA + 1, "Region"); radio(area, AREA + 2, "Wide");
+            area.check(AREA + (WidgetMap.km(was) == 120 ? 0 : WidgetMap.km(was) == 300 ? 1 : 2));
+            every = group("New map every", true); radio(every, EVERY, "30 min"); radio(every, EVERY + 1, "hour"); radio(every, EVERY + 2, "3 hours");
+            every.check(EVERY + (WidgetMap.every(was) == 30 ? 0 : WidgetMap.every(was) == 60 ? 1 : 2));
+            wifi = new CheckBox(this); wifi.setId(WIFI); wifi.setText("Only on Wi\u2011Fi"); wifi.setMinHeight(dp(48)); wifi.setChecked(was.optBoolean("wifi")); box.addView(wifi);
+        } else {
+            when = group("Where there is room", true); radio(when, HOURS, "Next 24 hours"); radio(when, DAYS, "Next 5 days");
+            when.check(was.optBoolean("days") ? DAYS : HOURS);
+        }
+        RadioGroup where = group("Place", false), days = when, layers = layer, areas = area, times = every; CheckBox free = wifi;
         try { offer(where, new JSONObject().put("kind", "here"), "My location (updated when you open the app)", was); } catch (JSONException never) { }
         JSONArray spots = list("spots"), routes = list("routes");
         boolean there = false;
@@ -66,7 +81,9 @@ public class WidgetSetup extends Activity {
         Button save = new Button(this);
         save.setText("Save"); save.setAllCaps(false);
         save.setOnClickListener(v -> {
-            try { chosen = new JSONObject(places.get(where.getCheckedRadioButtonId()).toString()).put("days", when.getCheckedRadioButtonId() == DAYS); } catch (JSONException never) { return; }
+            try { chosen = new JSONObject(places.get(where.getCheckedRadioButtonId()).toString());
+                if (days != null) chosen.put("days", days.getCheckedRadioButtonId() == DAYS);
+                else chosen.put("layer", LAYERS[layers.getCheckedRadioButtonId() - LAYER]).put("km", KM[areas.getCheckedRadioButtonId() - AREA]).put("every", MINUTES[times.getCheckedRadioButtonId() - EVERY]).put("wifi", free.isChecked()); } catch (JSONException never) { return; }
             if (chosen.optString("kind").equals("here") && !data.mayLocate()) requestPermissions(new String[]{Manifest.permission.ACCESS_COARSE_LOCATION}, 1); else done();
         });
         below.addView(save, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52)));

@@ -92,22 +92,24 @@ public class Main extends Activity {
         });
         setContentView(frame);
         setBars();
-        String spot = spot(getIntent());
-        if (state == null || page.restoreState(state) == null) page.loadUrl(HOME + (spot == null ? "" : "#spot=" + spot));
+        String to = to(getIntent());
+        if (state == null || page.restoreState(state) == null) page.loadUrl(HOME + (to == null ? "" : "#" + to));
     }
 
-    /** A tapped widget opens its spot's full forecast, for which the page has an address */
-    static String spot(Intent i) {
+    /** A tapped widget opens its spot's full forecast, or the map of the widget. The page has an address for each */
+    static String to(Intent i) {
         Uri to = i == null ? null : i.getData();
-        String s = to == null || !"highroute".equals(to.getScheme()) || !to.isHierarchical() ? null : to.getQueryParameter("spot");
-        return s != null && s.matches("-?\\d{1,2}\\.\\d{1,4},-?\\d{1,3}\\.\\d{1,4}") ? s : null;
+        if (to == null || !"highroute".equals(to.getScheme()) || !to.isHierarchical()) return null;
+        String place = "-?\\d{1,2}\\.\\d{1,4},-?\\d{1,3}\\.\\d{1,4}", spot = to.getQueryParameter("spot"), map = to.getQueryParameter("map");
+        return spot != null && spot.matches(place) ? "spot=" + spot : map != null && map.matches(place + ",\\d{1,2},(radar|rain|temp)") ? "map=" + map : null;
     }
     @Override protected void onNewIntent(Intent i) {
         super.onNewIntent(i);
-        String spot = spot(i);
-        if (spot == null) return;
-        if (failed || page.getUrl() == null || !page.getUrl().startsWith(HOME)) page.loadUrl(HOME + "#spot=" + spot);
-        else page.evaluateJavascript("globalThis.openSpot?openSpot(" + spot + "):location.hash='spot=" + spot + "'", null);
+        String to = to(i);
+        if (to == null) return;
+        if (failed || page.getUrl() == null || !page.getUrl().startsWith(HOME)) { page.loadUrl(HOME + "#" + to); return; }
+        String call = to.startsWith("map=") ? "openMap" : "openSpot", with = to.substring(to.indexOf('=') + 1).replaceAll("([a-z]+)$", "'$1'");
+        page.evaluateJavascript("globalThis." + call + "?" + call + "(" + with + "):location.hash='" + to + "'", null);
     }
 
     /** Tells the page how far its buttons have to stay from the edges. */
@@ -260,15 +262,18 @@ public class Main extends Activity {
             WidgetData.WORK.execute(() -> { Widget.draw(d.app); d.soon(); });
         }
         /** Asks the launcher to add a widget for a spot. False when it cannot */
-        @JavascriptInterface public boolean addWidget(double lat, double lon, String name) {
+        @JavascriptInterface public boolean addWidget(double lat, double lon, String name) { return add(Widget.class, lat, lon, name); }
+        /** The same for a map. Versions that have this have the map widget */
+        @JavascriptInterface public boolean addMap(double lat, double lon, String name) { return add(WidgetMap.class, lat, lon, name); }
+        private boolean add(Class<?> kind, double lat, double lon, String name) {
             AppWidgetManager m = getSystemService(AppWidgetManager.class);
             if (!m.isRequestPinAppWidgetSupported() || !(Math.abs(lat) <= 85 && Math.abs(lon) <= 180)) return false;
             String choice;
             try { choice = new JSONObject().put("kind", "spot").put("name", name).put("lat", lat).put("lon", lon).toString(); } catch (JSONException e) { return false; }
             new WidgetData(Main.this).kept.edit().putString("wanted", choice).putLong("wantedAt", System.currentTimeMillis()).apply();   // in case the launcher opens the setup itself
-            Intent then = new Intent(Widget.PINNED, null, Main.this, Widget.class).putExtra("choice", choice);
+            Intent then = new Intent(Widget.PINNED, null, Main.this, kind).putExtra("choice", choice);
             PendingIntent done = PendingIntent.getBroadcast(Main.this, 0, then, PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0));   // the launcher adds the widget's number
-            return m.requestPinAppWidget(new ComponentName(Main.this, Widget.class), null, done);
+            return m.requestPinAppWidget(new ComponentName(Main.this, kind), null, done);
         }
         /** Ends a download, and leaves what was there before. Versions that have this go on with the screen off */
         @JavascriptInterface public void stopMap(String start) { keep.unask(start); }

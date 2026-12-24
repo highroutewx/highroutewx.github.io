@@ -217,13 +217,20 @@ Built after stage 2, once the spot forecast exists.
 - Without a connection it keeps the last values and shows their time.
 - Android only: part of the app; the website has no widget.
 
-## Large map widget (Android app, possible)
+## Large map widget (Android app)
 
-After the small and medium widgets.
-- About 4×3 or 4×4: a map around the chosen spot with one layer: radar now (latest frame and its time), precipitation for the next 24 hours by type, or temperature. Warning outlines; the spot or route marked. Tapping opens the map at the same place and layer.
-- The app draws the picture in the background. Background: shaded terrain from the elevation data, plus borders (not OpenFreeMap roads and names, whose rules expect user-started downloads).
-- About 100–500 KB per refresh. Own settings: every 30 minutes, hourly or every 3 hours, and Wi-Fi only. Offline it keeps the last picture with its time.
-- To try later: a short radar loop of the last 3–4 frames.
+Built in December 2026 (android/src/WidgetMap.java, picture.html, picture.js).
+- 4x3, resizable: a map around the chosen spot with one layer: radar now, rain and snow of the next 24 hours by type, or the temperature. Warnings as outlines, as their areas in color hide the layer; the spot marked, and the line of a saved route. Tapping opens the map at the same place and layer (#map=lat,lon,zoom,layer).
+- The app opens picture.html in a WebView that is not shown, from a job, and gets a JPEG and what it shows. So the drawing is the page's own code and changes without a new version of the app. One picture may take 75 seconds: Canada's server is slow at times.
+- Background: shaded terrain from the elevation tiles, kept in the cache "widget-ground", and borders (not OpenFreeMap roads and names, whose rules expect user-started downloads).
+- 100-500 KB per picture. For that maps/make.js also makes the 24 hours as one small map per region and quarter of the day; without them the page reads NOAA's own files (1-5 MB).
+- Own settings: area (120, 300 or 800 km), every 30 minutes, hour or 3 hours, and only on Wi-Fi. Without a connection it keeps the last picture with its time.
+- Says "Warnings not checked" and "No radar at this spot": neither may look like "nothing there".
+- To try later: a short radar loop of the last 3-4 frames.
+
+## When Open-Meteo refuses
+
+Open-Meteo allows 10,000 calls a day for each internet connection. When it fails, backup.js (and android/src/Backup.java for the widgets) asks the National Weather Service: US only, about 7 days, and the page says so.
 
 ## Sync code for routes
 

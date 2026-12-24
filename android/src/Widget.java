@@ -49,7 +49,8 @@ public class Widget extends AppWidgetProvider {
         AppWidgetManager m = AppWidgetManager.getInstance(c);
         WidgetData data = new WidgetData(c);
         long now = System.currentTimeMillis();
-        for (int w : WidgetData.all(c)) {
+        for (int w : WidgetData.maps(c)) WidgetMap.show(data, w);
+        for (int w : WidgetData.spots(c)) {
             Bundle o = m.getAppWidgetOptions(w);
             Shown s = new Shown(data, w, now);
             ArrayList<SizeF> sizes = Build.VERSION.SDK_INT >= 31 ? o.getParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES) : null;

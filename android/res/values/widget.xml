@@ -2,6 +2,8 @@
 <resources>
   <string name="widget_small">Temperature, wind and warnings at one spot</string>
   <string name="widget_medium">The next 24 hours or 5 days at one spot</string>
+  <string name="widget_map">A map with the radar, the next 24 hours of rain and snow, or the temperature</string>
+  <color name="veil">#e0ffffff</color>
   <color name="paper">#ffffff</color>
   <color name="ink">#10201a</color>
   <color name="soft">#52665d</color>

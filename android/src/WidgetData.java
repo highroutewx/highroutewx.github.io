@@ -52,11 +52,12 @@ final class WidgetData {
     }
 
     static int[] all(Context c) {
-        AppWidgetManager m = AppWidgetManager.getInstance(c);
-        int[] a = m.getAppWidgetIds(new ComponentName(c, Widget.class)), b = m.getAppWidgetIds(new ComponentName(c, WidgetSmall.class)), out = java.util.Arrays.copyOf(a, a.length + b.length);
-        System.arraycopy(b, 0, out, a.length, b.length);
-        return out;
+        return join(spots(c), maps(c));
     }
+    static int[] spots(Context c) { return join(of(c, Widget.class), of(c, WidgetSmall.class)); }
+    static int[] maps(Context c) { return of(c, WidgetMap.class); }
+    private static int[] of(Context c, Class<?> kind) { return AppWidgetManager.getInstance(c).getAppWidgetIds(new ComponentName(c, kind)); }
+    private static int[] join(int[] a, int[] b) { int[] out = java.util.Arrays.copyOf(a, a.length + b.length); System.arraycopy(b, 0, out, a.length, b.length); return out; }
 
     // ---- From the page: {"metric","cm","routes":[{"id","name","lat","lon"}],"spots":[{"name","lat","lon"}]}
     private JSONObject json(String name) { try { return new JSONObject(kept.getString(name, "{}")); } catch (JSONException e) { return new JSONObject(); } }
@@ -64,10 +65,10 @@ final class WidgetData {
     boolean metric() { return page().optBoolean("metric", !Locale.getDefault().getCountry().equals("US")); }
     boolean cm() { return page().optBoolean("cm", !Locale.getDefault().getCountry().equals("US")); }
 
-    // ---- What was chosen: {"kind":"spot", "route" or "here","id","name","lat","lon","days":true}
+    // ---- What was chosen: {"kind":"spot", "route" or "here","id","name","lat","lon","days":true}, and for a map also "layer","km","every" (minutes),"wifi"
     JSONObject choice(int widget) { return json("w" + widget); }
     void choose(int widget, JSONObject choice) { kept.edit().putString("w" + widget, choice.toString()).apply(); }
-    void forget(int widget) { kept.edit().remove("w" + widget).apply(); }
+    void forget(int widget) { kept.edit().remove("w" + widget).apply(); WidgetMap.forget(this, widget); }
 
     static Place place(JSONObject o) {
         if (o == null) return null;
@@ -198,13 +199,16 @@ final class WidgetData {
     synchronized boolean refresh() {
         Map<String, Place> want = new HashMap<>();
         for (int w : all(app)) { Place p = where(choice(w)); if (p != null) want.put(p.key(), p); }
+        java.util.Set<String> spots = new java.util.HashSet<>();   // a map shows no avalanche danger, and has its own outlines of the warnings
+        for (int w : spots(app)) { Place p = where(choice(w)); if (p != null) spots.add(p.key()); }
         boolean fine = true;
         List<Place> rated = new ArrayList<>();
         long now = System.currentTimeMillis();
         for (Place p : want.values()) {
             String at = String.format(Locale.US, "%.4f,%.4f", p.lat, p.lon);
-            if (old(p, "forecast", 50, now)) fine &= get(file(p, "forecast"), "https://api.open-meteo.com/v1/forecast?latitude=" + at.replace(",", "&longitude=") + "&hourly=" + String.join(",", ASKED)
-                + "&past_days=1&forecast_days=7&models=ncep_nbm_conus,best_match&timeformat=unixtime&wind_speed_unit=kn&temperature_unit=fahrenheit", "hourly");
+            if (old(p, "forecast", 50, now)) fine &= (get(file(p, "forecast"), "https://api.open-meteo.com/v1/forecast?latitude=" + at.replace(",", "&longitude=") + "&hourly=" + String.join(",", ASKED)
+                + "&past_days=1&forecast_days=7&models=ncep_nbm_conus,best_match&timeformat=unixtime&wind_speed_unit=kn&temperature_unit=fahrenheit", "hourly") || backup(p, at));
+            if (!spots.contains(p.key())) continue;
             if (old(p, "us", 20, now)) fine &= get(file(p, "us"), "https://api.weather.gov/alerts/active?point=" + at, "features");
             if (north(p) && old(p, "canada", 20, now)) fine &= get(file(p, "canada"), "https://api.weather.gc.ca/collections/weather-alerts/items?f=json&lang=en&limit=50&skipGeometry=true&bbox="
                 + String.format(Locale.US, "%.4f,%.4f,%.4f,%.4f", p.lon - 5e-4, p.lat - 5e-4, p.lon + 5e-4, p.lat + 5e-4), "features");
@@ -212,7 +216,7 @@ final class WidgetData {
         }
         if (!rated.isEmpty()) { Widget.draw(app); fine &= rate(rated); }   // the danger comes as a large file: the weather does not wait for it
         File[] there = root.listFiles();
-        if (there != null) for (File f : there) if (!want.containsKey(f.getName().replaceAll("\\.[a-z]+$", ""))) f.delete();
+        if (there != null) for (File f : there) if (!f.getName().startsWith("map") && !want.containsKey(f.getName().replaceAll("\\.[a-z]+$", ""))) f.delete();
         Widget.draw(app);
         return fine;
     }
@@ -251,6 +255,15 @@ final class WidgetData {
         return out;
     }
 
+    /** Where Open-Meteo refuses, as when an internet connection asked too much in a day: the National Weather Service, in the US */
+    private boolean backup(Place p, String at) {
+        try {
+            String to = new JSONObject(ask("https://api.weather.gov/points/" + at)).getJSONObject("properties").getString("forecastGridData");
+            if (!to.startsWith("https://api.weather.gov/gridpoints/")) return false;
+            Keep.write(file(p, "forecast"), Backup.read(ask(to), p.lat, p.lon));
+            return true;
+        } catch (IOException | JSONException | RuntimeException none) { android.util.Log.w("HighRouteWidget", "backup: " + none.getClass().getSimpleName()); return false; }
+    }
     private boolean get(File to, String url, String must) {
         try {
             String text = ask(url);

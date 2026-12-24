@@ -23,40 +23,50 @@ function grid(file) {   // the whole of a file as numbers
   const { run, version } = await newest(); let was = null; try { was = JSON.parse(old && (/^https/.test(old) ? (await get(old, 2)).toString() : fs.readFileSync(old, "utf8"))) } catch { }
   if (was?.v === 1 && was.run >= run) return console.log("already made:", new Date(was.run).toISOString());
   const index = { v: 1, run, made: Date.now(), areas: {}, files: {} }, n = FC.TINY.times, stamp = new Date(run).toISOString().slice(0, 13).replace(/\D/g, ""); let missed = 0, bytes = 0, count = 0; fs.mkdirSync(out, { recursive: true });
-  const work = areas.filter(a => a !== "canada").flatMap(area => Object.keys(FC.PARTS).map(kind => [area, kind])), lists = new Map(), times = (area, what) => { const k = area + what; if (!lists.has(k)) lists.set(k, listing(version, area, run, what)); return lists.get(k) };
+  const work = areas.filter(a => a !== "canada").flatMap(area => [...Object.keys(FC.PARTS), "day"].map(kind => [area, kind])), lists = new Map(), times = (area, what) => { const k = area + what; if (!lists.has(k)) lists.set(k, listing(version, area, run, what)); return lists.get(k) };
   // One step of NOAA's blend, or null past its end
-  async function blend(area, kind, t, h) {
+  async function blended(area, kind, t, h) {
     const urls = await Promise.all(FC.PARTS[kind](h).map(async what => (await times(area, what)).get(t))); if (urls.some(u => !u)) return null;
     const parts = (await Promise.all(urls.map(u => get(u)))).map(grid), g = parts[0].h; index.areas[area] ??= { cols: Math.ceil(g.cols / n), rows: Math.ceil(g.rows / n), tie: g.tie, step: g.step.map(s => s * n), rim: 40 / n };
-    return FC.shrink(kind, FC.readBlend[kind](parts.map(p => p.v), h), g.cols, g.rows);
+    return { values: FC.readBlend[kind](parts.map(p => p.v), h), cols: g.cols, rows: g.rows };
   }
   // The same of Canada's models, for all of North America
   const box = FC.TINY.box, cells = { cols: Math.ceil((box[2] - box[0]) / FC.TINY.cell), rows: Math.ceil((box[3] - box[1]) / FC.TINY.cell) }, spans = new Map();
   const merc = 6378137, lit = { ...cells, lons: Array.from({ length: cells.cols }, (_, i) => (box[0] + (i + .5) * (box[2] - box[0]) / cells.cols) / merc * 180 / Math.PI), lats: Array.from({ length: cells.rows }, (_, i) => Math.atan(Math.sinh((box[3] - (i + .5) * (box[3] - box[1]) / cells.rows) / merc)) * 180 / Math.PI) };
   const edges = new Map(), deep = a => { if (!edges.has(a)) edges.set(a, times(a, "temp").then(async l => { const b = await get([...l.values()][0]); return FC.places(a, FC.head(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)), lit).edge })); return edges.get(a) };   // how far inside the blend each cell is
-  async function canada(area, kind, t, h) {
+  async function canadian(area, kind, t, h) {
     for (const layers of FC.CANADA[kind](h)) {
       if (!spans.has(layers[0])) spans.set(layers[0], get(weather.layerTimes(layers[0])).then(b => new Set(weather.readTimes(b.toString())))); if (!(await spans.get(layers[0])).has(t)) continue;
       const parts = await Promise.all(layers.map(async l => { const b = await get(FC.coverage(l, { box }, cells, t)); return FC.whole(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)) }));
       const mapped = FC.readCanada[kind](parts, cells, h);   // left empty where NOAA's blend has this step, which keeps the files small
       for (const a of FC.PARTS[kind] ? ["conus", "alaska"] : []) if ((await times(a, FC.PARTS[kind](h)[0])).has(t)) { const inside = await deep(a); for (let i = 0; i < inside.length; i++) if (inside[i] >= 1) for (const m of mapped) m[i] = NaN }
-      index.areas[area] ??= { ...cells, flat: [box[0], box[3], (box[2] - box[0]) / cells.cols, (box[3] - box[1]) / cells.rows] }; return FC.shrink(kind, mapped, cells.cols, cells.rows, 1);
+      index.areas[area] ??= { ...cells, flat: [box[0], box[3], (box[2] - box[0]) / cells.cols, (box[3] - box[1]) / cells.rows] }; return { values: mapped, ...cells, n: 1 };
     }
     return null;
   }
+  const from = (area, ...what) => (area === "canada" ? canadian : blended)(area, ...what);
+  // For the app's large widget: rain and snow of 24 hours, for each quarter of the day in which this run is the newest
+  async function days(area) {
+    const files = index.files[`${area} day`] = [], steps = new Map(), at = i => { if (!steps.has(i)) steps.set(i, from(area, "rain", run + i * 6 * FC.HOUR, 6)); return steps.get(i) };
+    for (let first = 1; first <= 4; first++) try {
+      const parts = []; for (let i = first; i < first + 4; i++) parts.push(await at(i)); steps.delete(first); if (parts.some(p => !p)) continue; const { cols, rows, n } = parts[0], last = run + (first + 3) * 6 * FC.HOUR;
+      const name = `${stamp}-${area}-day-${first}.gz`, packed = zlib.gzipSync(Buffer.concat(FC.shrink("rain", FC.day(parts.map(p => p.values)), cols, rows, n)), { level: 9 }); fs.writeFileSync(path.join(out, name), packed); files.push([name, [[last, 24]]]); bytes += packed.length; count++;
+    } catch (e) { missed++; steps.clear(); console.log("missed", area, "day", first, e.message) }
+  }
   async function one([area, kind]) {
+    if (kind === "day") return days(area);
     const steps = FC.steps(run, run + 1).slice(0, most), files = index.files[`${area} ${kind}`] = [];
-    for (let from = 0; from < steps.length; from += FC.TINY.steps) {
-      const got = (await Promise.all(steps.slice(from, from + FC.TINY.steps).map(async t => {
+    for (let start = 0; start < steps.length; start += FC.TINY.steps) {
+      const got = (await Promise.all(steps.slice(start, start + FC.TINY.steps).map(async t => {
         const h = FC.span(run, t);
         try {
-          const planes = await (area === "canada" ? canada : blend)(area, kind, t, h); return planes && { at: [t, h], planes };
+          const got = await from(area, kind, t, h); return got && { at: [t, h], planes: FC.shrink(kind, got.values, got.cols, got.rows, got.n) };
         } catch (e) { missed++; console.log("missed", area, kind, new Date(t).toISOString(), e.message); return null }
       }))).filter(Boolean); if (!got.length) continue;
-      const name = `${stamp}-${area}-${kind}-${from / FC.TINY.steps}.gz`, packed = zlib.gzipSync(Buffer.concat(got.flatMap(s => s.planes)), { level: 9 }); fs.writeFileSync(path.join(out, name), packed); files.push([name, got.map(s => s.at)]); bytes += packed.length; count += got.length;
+      const name = `${stamp}-${area}-${kind}-${start / FC.TINY.steps}.gz`, packed = zlib.gzipSync(Buffer.concat(got.flatMap(s => s.planes)), { level: 9 }); fs.writeFileSync(path.join(out, name), packed); files.push([name, got.map(s => s.at)]); bytes += packed.length; count += got.length;
     }
   }
-  const north = areas.includes("canada") ? Object.keys(FC.CANADA).map(kind => ["canada", kind]) : [];
+  const north = areas.includes("canada") ? [...Object.keys(FC.CANADA), "day"].map(kind => ["canada", kind]) : [];
   await Promise.all([work, work, north].map(async list => { while (list.length) await one(list.shift()) }));   // Canada's server gets 4 steps at a time
   if (missed > count / 20) throw Error(`${missed} steps missed`);   // the maps of the run before stay
   fs.writeFileSync(path.join(out, "index.json"), JSON.stringify(index)); console.log(`${new Date(run).toISOString()}: ${count} steps, ${(bytes / 1e6).toFixed(1)} MB, ${missed} missed`);

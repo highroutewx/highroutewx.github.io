@@ -1,7 +1,7 @@
 // The full forecast of a spot: 15 days in a table and in large graphs. It has an address of its own (#spot=39.4,-106.3), so it can be kept as a bookmark or sent
 "use strict";
 (() => {
-const FC = forecast, HOUR = FC.HOUR, DAY = 24 * HOUR, { amount: rough, svg, when, windRow, bandOf, spotData, outlookLines, airLine } = shared, box = $("detail"); let mine = 0, pushed = false, again = null;
+const FC = forecast, HOUR = FC.HOUR, DAY = 24 * HOUR, { amount: rough, NWS, svg, when, windRow, bandOf, spotData, outlookLines, airLine } = shared, box = $("detail"); let mine = 0, pushed = false, again = null;
 const amount = (v, snow) => { const inch = v / 2.54; return !snow ? rough(v, snow) : set.cm ? (v < .1 ? "0" : `${v < 3 ? v.toFixed(1) : Math.round(v)} cm`) : inch < .05 ? "0" : `${inch < 3 ? inch.toFixed(1) : Math.round(inch)}"` };
 const TIP = "Drag across a graph to look closer; double-tap for all 15 days.", mph = k => k * (set.metric ? 1.852 : 1.15078), degrees = f => set.metric ? (f - 32) / 1.8 : f;
 const height = m => m == null ? "" : set.meters ? `${Math.round(m)} m` : `${Math.round(m * 3.28084).toLocaleString()} ft`;
@@ -73,8 +73,8 @@ async function fill(lat, lng) {
     hold("nws " + nws.ask, () => fetched(nws.ask)).then(a => { link.hidden = !a.properties?.forecast }).catch(() => { });
     const where = el("div", { className: "soft", textContent: `${lat.toFixed(4)}, ${lng.toFixed(4)}${m == null ? "" : ", " + height(m)}` });
     let all = false; const paint = () => {
-      const u = W_.units(set.metric), h = hours[0], g = graphs(hours, u), lines = outlookLines(storm, hail, lat, lng, now, 8), days = el("div", {}, table(hours, u, g.show, all)), more = el("button", { className: "more", textContent: all ? "Show 7 days" : "Show all 15 days", onclick() { all = !all; days.replaceChildren(table(hours, u, g.show, all)); more.textContent = all ? "Show 7 days" : "Show all 15 days" } });
-      body.replaceChildren(where, el("div", {}, el("span", { className: "big", textContent: u.temp(h.temp) + u.degree.slice(1) }), ` ${FC.WORDS[h.code] ?? ""}`), el("div", { textContent: h.wind === null ? "" : `Wind ${h.from === null ? "" : W_.compass(h.from) + " "}${u.wind(h.wind)} ${u.speed}${h.gust ? `, gusts ${u.wind(h.gust)}` : ""}` }), airLine(hours), days, more, avy, ...g.nodes, el("p", { className: "soft", textContent: TIP }), ...(lines.length ? [el("div", { className: "outs" }, el("b", { textContent: "Storm outlook" }), ...lines)] : []), link, ...(shared.widget ? [el("button", { className: "more", textContent: "Add a home screen widget", onclick: () => shared.widget(lat, lng, name.textContent) })] : []), el("p", { className: "soft", innerHTML: 'Days 8 to 15 are a rough guide. Times are in this device\'s time zone. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); g.draw(); again = g.draw;
+      const u = W_.units(set.metric), h = hours[0], g = graphs(hours, u), lines = outlookLines(storm, hail, lat, lng, now, 8), days = el("div", {}, table(hours, u, g.show, all)), more = el("button", { className: "more", hidden: hours.length < 8 * 24, textContent: all ? "Show 7 days" : "Show all 15 days", onclick() { all = !all; days.replaceChildren(table(hours, u, g.show, all)); more.textContent = all ? "Show 7 days" : "Show all 15 days" } });
+      body.replaceChildren(where, el("div", {}, el("span", { className: "big", textContent: u.temp(h.temp) + u.degree.slice(1) }), ` ${FC.WORDS[h.code] ?? ""}`), el("div", { textContent: h.wind === null ? "" : `Wind ${h.from === null ? "" : W_.compass(h.from) + " "}${u.wind(h.wind)} ${u.speed}${h.gust ? `, gusts ${u.wind(h.gust)}` : ""}` }), airLine(hours), days, more, avy, ...g.nodes, el("p", { className: "soft", textContent: TIP }), ...(lines.length ? [el("div", { className: "outs" }, el("b", { textContent: "Storm outlook" }), ...lines)] : []), link, ...(shared.widget ? [el("button", { className: "more", textContent: "Add a home screen widget", onclick: () => shared.widget(lat, lng, name.textContent) })] : []), ...(shared.widgetMap ? [el("button", { className: "more", textContent: "Add a map widget", onclick: () => shared.widgetMap(lat, lng, name.textContent) })] : []), el("p", { className: "soft", innerHTML: got.nws ? NWS + ' Times are in this device\'s time zone.' : 'Days 8 to 15 are a rough guide. Times are in this device\'s time zone. <a href="https://open-meteo.com/">Weather data by Open-Meteo.com</a>' })); g.draw(); again = g.draw;
     }; paint();
   } catch { if (me === mine) { held.delete(`spot ${lat.toFixed(3)} ${lng.toFixed(3)}`); body.replaceChildren(el("p", { textContent: "This forecast could not be loaded." }), el("button", { textContent: "Try again", onclick: () => fill(lat, lng) })) } }
 }
@@ -82,7 +82,13 @@ const asked = () => { const m = /^#spot=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)$/.ex
 shared.detail = (lat, lng) => { history.pushState(null, "", `#spot=${+lat.toFixed(4)},${+lng.toFixed(4)}`); pushed = true; fill(+lat.toFixed(4), +lng.toFixed(4)) };
 // A tapped widget of the Android app: Main.java calls it
 globalThis.openSpot = (lat, lng) => { map.setView([lat, lng], Math.max(9, map.getZoom()), { animate: false }); if (box.open) { history.replaceState(null, "", `#spot=${lat},${lng}`); fill(lat, lng) } else shared.detail(lat, lng) };
+// A tapped map widget: the same place and layer
+globalThis.openMap = (lat, lng, zoom, layer) => {
+  if (box.open) box.close(); history.replaceState(null, "", location.pathname + location.search); map.setView([lat, lng], zoom, { animate: false }); const press = (id, i) => $(id).querySelectorAll("button")[i].click();
+  if (layer !== "radar") { press("mode", 1); press("aheads", layer === "temp" ? 2 : 0) } else { press("mode", 0); if (!set.on.radar) { set.on.radar = true; keep(); repaint.radar(); DRAW.radar() } }
+};
 box.addEventListener("close", () => { mine++; again = null; if (!asked()) return; if (pushed) { pushed = false; history.back() } else history.replaceState(null, "", location.pathname + location.search) });
 addEventListener("popstate", () => { const a = asked(); if (a) fill(...a); else if (box.open) { pushed = false; box.close() } });
 addEventListener("resize", () => again?.()); const first = asked(); if (first) { map.setView(first, Math.max(9, map.getZoom()), { animate: false }); fill(...first) }
+{ const m = /^#map=(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(\d+),(radar|rain|temp)$/.exec(location.hash); if (m) openMap(+m[1], +m[2], +m[3], m[4]) }
 })();

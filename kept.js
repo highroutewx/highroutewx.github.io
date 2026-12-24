@@ -82,6 +82,7 @@ if (app.widgets) {
   const short = s => String(s).slice(0, 60), tell = () => app.widgets(JSON.stringify({ metric: !!set.metric, cm: !!set.cm, spots, routes: shared.routes.read().filter(r => r.points.length).slice(0, 200).map(r => ({ id: r.id, name: short(r.name || "Route without a name"), lat: r.points[0].lat, lon: r.points[0].lon })) }));
   shared.lookedAt = (lat, lon, name) => { spots = [{ name: short(name), lat, lon }, ...spots.filter(s => Math.abs(s.lat - lat) > .002 || Math.abs(s.lon - lon) > .002)].slice(0, 12); try { localStorage.setItem(SEEN, JSON.stringify(spots)) } catch { } tell() };
   shared.widget = (lat, lon, name) => { shared.lookedAt(lat, lon, name); if (!app.addWidget(lat, lon, short(name))) alert("Press and hold on the home screen, choose Widgets, then High Route.") };
+  if (app.addMap) shared.widgetMap = (lat, lon, name) => { shared.lookedAt(lat, lon, name); if (!app.addMap(lat, lon, short(name))) shared.widget(lat, lon, name) };
   for (const e of ["routes", "units", "visibilitychange"]) document.addEventListener(e, tell); tell();
 }
 

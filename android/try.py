@@ -129,11 +129,38 @@ for _ in ids[-1:]:
     shell("cmd uimode night yes"); time.sleep(5); look("widget-night"); shell("cmd uimode night no"); time.sleep(3)
     try:   # made narrow with the home screen's own handles, for a picture of the small one
         box = [int(n) for n in re.search(r'resource-id="android:id/background"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', shell("uiautomator dump /sdcard/u.xml; cat /sdcard/u.xml")).groups()]; x, y = (box[0] + box[2]) // 2, (box[1] + box[3]) // 2
-        shell(f"input swipe {x} {y} {x} {y} 1500"); time.sleep(2); shell(f"input swipe {box[2]} {y} {x} {y} 1200"); time.sleep(2); shell("input keyevent 3"); time.sleep(4); print("small:", texts()); look("widget-small")
-        shell(f"input swipe {(box[0] + x) // 2} {y} {(box[0] + x) // 2} {y} 1500"); time.sleep(2); shell(f"input swipe {x} {y} {box[2]} {y} 1200"); time.sleep(2); shell("input keyevent 3"); time.sleep(3)
+        shell(f"input swipe {x} {y} {x} {y} 1500"); time.sleep(2); shell(f"input swipe {box[2]} {y} {x} {y} 1200"); time.sleep(2); shell("input keyevent 4"); time.sleep(4); print("small:", texts()); look("widget-small")
+        shell(f"input swipe {(box[0] + x) // 2} {y} {(box[0] + x) // 2} {y} 1500"); time.sleep(2); shell(f"input swipe {x} {y} {box[2]} {y} 1200"); time.sleep(2); shell("input keyevent 4"); time.sleep(3)
     except Exception as no: print("no small widget:", no)
     tap("Berthoud"); time.sleep(8); look("widget-tapped"); check("a tap opens the spot's full forecast", APP in front() and until("document.getElementById('detail').open&&location.hash.startsWith('#spot=39.798')", 20), str(page("location.hash")))
     check("the widget's job is planned", "WidgetJob" in shell("dumpsys jobscheduler")); page("document.getElementById('detail').close()")
+start(); time.sleep(2)
+
+# The map widget: where the launcher puts it does not matter, so its picture is read from the app's own files
+before = set(widget_ids()); check("the home screen can take a map", page("HighRouteApp.addMap(39.798,-105.777,'Berthoud Pass')", True) is True); time.sleep(5)
+tap("Add to home screen") or tap("Add automatically") or tap("Add"); time.sleep(8); look("map-setup")
+if "WidgetSetup" in front(): tap("Save"); time.sleep(3)
+new = [i for i in widget_ids() if i not in before]; check("a map widget is there", bool(new), str(new))
+def drawn(layer, seconds=150):   # waits for the picture of this layer
+    end = time.time() + seconds
+    while True:
+        try: said = json.loads(shell(f"run-as {APP} cat no_backup/widget/map{new[-1]}.json"))
+        except ValueError: said = {}
+        if json.loads(said.get("look", "{}")).get("layer") == layer or time.time() > end: return said
+        time.sleep(4)
+if new:
+    shell("input keyevent 3"); time.sleep(3); said = drawn("radar"); check("the map is drawn", "time" in said, str(said)); print(shell("logcat -d -s HighRouteWidget AndroidRuntime"))
+    (out / "map-radar.jpg").write_bytes(adb("exec-out", f"run-as {APP} cat no_backup/widget/map{new[-1]}.jpg", raw=True))
+    for _ in range(3):   # for a picture of it on the home screen
+        if any(t.startswith(("Radar", "No radar")) for t in texts()): break
+        shell("input swipe 900 1100 150 1100 300"); time.sleep(2)
+    look("map-widget")
+    shell(f"am start -n {APP}/.WidgetSetup -a android.appwidget.action.APPWIDGET_CONFIGURE --ei appWidgetId {new[-1]}"); time.sleep(4); look("map-setup-again")
+    check("its setup offers the layers", tap("Rain and snow, next 24 hours") and tap("Save")); said = drawn("rain"); check("the next 24 hours are drawn", said.get("time", 0) > time.time() * 1000, str(said)); time.sleep(3); look("map-widget-rain")
+    (out / "map-rain.jpg").write_bytes(adb("exec-out", f"run-as {APP} cat no_backup/widget/map{new[-1]}.jpg", raw=True))
+    shell(f"am start -n {APP}/.Main -a android.intent.action.VIEW -d 'highroute://widget/{new[-1]}?map=39.7980,-105.7770,8,rain'"); time.sleep(5)
+    check("a tapped map opens the same map", until("set.mode==='forecast'&&set.ahead==='rain'&&map.getZoom()===8&&Math.abs(map.getCenter().lng+105.777)<.05", 20), str(page("JSON.stringify([set.mode,set.ahead,map.getZoom(),map.getCenter()])"))); look("map-tapped")
+    page("[...document.querySelectorAll('#mode button')][0].click()")
 start(); time.sleep(2)
 
 # Without a connection

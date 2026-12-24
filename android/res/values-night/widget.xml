@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+  <color name="veil">#e00e1f19</color>
   <color name="paper">#0e1f19</color>
   <color name="ink">#ecfaf3</color>
   <color name="soft">#9dbbae</color>
