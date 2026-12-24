@@ -94,7 +94,7 @@ function frame(kind, t, v) {   // kept for the view, so that going back and play
 const when = t => new Date(t).toLocaleString([], { weekday: "short", month: "numeric", day: "numeric", hour: "numeric" });
 function timeLabel() {
   const t = hoursAhead[step]; if (!t) return; frontsAt(t); const h = Math.round((t - Date.now()) / HOURS), away = h < 1 ? "now" : h < 48 ? `in ${h} h` : `in ${Math.round(h / 24)} days`, long = !vector() && ["rain", "storm"].includes(set.ahead) && FC.span(runs.run, t) === 6;
-  $("ahtime").replaceChildren(when(t), el("small", { textContent: long ? `${away}, 6 h to this time` : away })); $("ahslide").value = step; $("ahslide").setAttribute("aria-valuetext", `${when(t)}, ${away}`);
+  $("ahtime").replaceChildren(when(t), el("small", { textContent: long ? `${away}, 6 h` : away })); $("ahslide").value = step; $("ahslide").setAttribute("aria-valuetext", `${when(t)}, ${away}`);
 }
 let fading = []; const faded = () => { fading.forEach(p => p.remove()); fading = [] };   // the picture before, under the one that comes in
 function clearAhead() { faded(); shownAhead.forEach(p => p.remove()); shownAhead = [] }
