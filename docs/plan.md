@@ -267,3 +267,7 @@ Built in December 2026. **Small maps** (maps/make.js, .github/workflows/site.yml
 ## Stream gauges by river size, closer zoom, Return
 
 Built in December 2026. rivers.json lists the gauges by the land that drains to them (tests/rivers.py makes it, about once a year): the largest rivers show at every zoom, smaller ones from zoom 6, 7, 8 and 9, the rest from 10, and gauges in flood from 8. Graphs of the water begin at 0. Where a gauge gives the water's height above the sea, tests/zeros.py puts its zero into rivers.json (US: NOAA's report and the USGS; Canada: the lowest level on record), and heights and flood stages are given from there; the few without one keep a graph near their values. Run rivers.py, then zeros.py. The map zooms in to 18; the base maps are enlarged beyond 16 (17 for the terrain map). USGS's sharper photos (USGSNAIPPlus) did not answer when tried. Return ends a route by going back the same way.
+
+## Times of a route
+
+Built in December 2026. A route's times (start, stops, hazards, plots, exported notes) are in the time zone where it starts (zone.js), named beside the start where that differs from the device's. The zone comes from Open-Meteo, or the National Weather Service where that fails, and is kept on the device, so that it is there without a connection; until it is known, times are the device's, and the page says so. A route over a zone's border keeps the zone of its start. The forecast of a single spot, the map's time bar and the Android widgets still use the device's time zone.

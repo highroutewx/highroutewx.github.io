@@ -360,3 +360,9 @@ later.push(async () => {
   console.log("ok");
 })().catch(e => { console.error(e); process.exit(1) });
 
+// The time zone of a route: from a clock to the moment and back, over both changes of the clocks
+{ (0, eval)(fs.readFileSync(path.join(__dirname, "../zone.js"), "utf8")); const Z = "America/Los_Angeles", t = Date.parse("2026-12-26T15:12:00Z");
+  same(zone.parts(t, Z), [2026, 11, 26, 7, 12]); same(zone.at(Z, 2026, 11, 26, 7, 12), t); same([zone.field(t, Z), zone.read("2026-12-26T07:12", Z), zone.name(t, Z)], ["2026-12-26T07:12", t, "Pacific Time"]); same(zone.read("", Z), NaN);
+  same(zone.at(Z, 2026, 11, 31, 24), Date.parse("2027-01-01T08:00:00Z")); same(zone.at(Z, 2026, 2, 8, 12), Date.parse("2026-03-08T19:00:00Z")); same(zone.at(Z, 2026, 10, 1, 0), Date.parse("2026-11-01T07:00:00Z")); same(zone.parts(Date.parse("2026-12-26T08:00:00Z"), Z)[3], 0);
+  same([zone.other(t, undefined), zone.other(t, Intl.DateTimeFormat().resolvedOptions().timeZone), zone.other(t, "Asia/Kathmandu")], [false, false, true]); same([zone.known("America/Boise"), zone.known("Nowhere/At all"), zone.known(null)], [true, false, false]);
+  zone.find(39, -120, async u => { if (u.includes("open-meteo")) throw Error("refused"); return { properties: { timeZone: Z } } }).then(got => same(got, Z)); }
