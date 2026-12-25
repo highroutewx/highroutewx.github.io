@@ -23,7 +23,7 @@ jobs:
       - name: Wait until the live page is this version, as the app shows that
         run: |
           for i in $(seq 60); do
-            same=yes; for f in index.html offline.js kept.js planner.js base.js page.js detail.js forecast.js picture.html picture.js; do curl -sf "https://highroutewx.github.io/$f?$i" | cmp -s - "$f" || same=no; done
+            same=yes; for f in index.html offline.js kept.js planner.js base.js page.js detail.js forecast.js picture.html picture.js sun.js hazard.js; do curl -sf "https://highroutewx.github.io/$f?$i" | cmp -s - "$f" || same=no; done
             [ $same = yes ] && exit 0; sleep 10
           done; echo "The live page is another version"; exit 1
       - name: Try it on an emulator

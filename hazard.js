@@ -64,6 +64,18 @@ globalThis.hazard = (() => {
   }
   /** New snow on the ground at each hour, in inches: it melts by about 0.3 in a day for each degree above 34 °F. The snow that is there now is left as it is */
   function piles(hours, stake) { const { each, before } = matched(hours, stake); let on = before; return hours.map((h, i) => on = Math.max(0, on + each[i] - Math.max(0, h.temp - 34) * .3 / 24)) }
+  /** The snow on the ground at each hour of a place's forecast, in inches: an estimate. deep: what lies there now; stake: see matched; warmer: °F that the place is warmer than its forecast.
+   *  Old and new snow each settle toward 300 kg/m³, or 500 while they thaw, as in the snow model FSM (Essery, 2015). Melt: 2.4 mm of water a day for each °C above freezing in December, 6 in June, and more with rain; new snow goes first */
+  function pack(hours, stake, deep, warmer = 0) {
+    const { each, before } = matched(hours, stake), M = .0254, year = t => (t / 864e5 + 10.5) % 365.25 / 365.25, fall = c => 67.9 + 51.3 * Math.exp(Math.min(c, 1) / 2.6), cold = h => (h.temp + warmer - 32) / 1.8;   // year: from the shortest day on; fall: how dense snow falls
+    const since = (year(hours[0].t) + .14) % 1, spring = since > .84 ? 0 : Math.min(1, since / .5), old = { w: 0, p: 250 + 200 * spring }, fresh = { w: 0, p: fall(cold(hours[0])) }, add = (inches, c) => { if (!(inches > 0)) return; const v = fresh.w / fresh.p + inches * M; fresh.w += inches * M * fall(c); fresh.p = fresh.w / v };
+    old.w = deep * M * old.p; add(before, cold(hours[0]));
+    return hours.map((h, i) => {
+      const c = cold(h); add(each[i], c); let melt = Math.max(0, c) * ((4.2 - 1.8 * Math.cos(2 * Math.PI * year(h.t))) / 24 + .0125 * rainOf(h));
+      for (const s of [fresh, old]) { const gone = Math.min(s.w, melt); s.w -= gone; melt -= gone; const most = c > 0 ? 500 : 300; if (s.p < most) s.p = most - (most - s.p) * Math.exp(-1 / 200) }
+      return (fresh.w / fresh.p + old.w / old.p) / M;
+    });
+  }
   /** The steep slopes that can matter: with 8 in or more on them, or on the route here. An unknown depth counts */
   const loaded = (f, more = 0) => { const here = f.snow ?? null, enough = v => v + more >= NEED; return here !== null && enough(here) ? f.steep : f.steep.filter(s => s.snow === undefined || s.snow === null || enough(s.snow)) };
 
@@ -138,5 +150,5 @@ globalThis.hazard = (() => {
     }
     return out.sort((a, b) => a.from - b.from);
   }
-  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, VALUES, matched, charted, readDepth, depthIn, depthsAt, modelDepth, piles, loaded, slope, ground, periods, exposed, feels };
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, VALUES, matched, charted, readDepth, depthIn, depthsAt, modelDepth, piles, pack, loaded, slope, ground, periods, exposed, feels };
 })();

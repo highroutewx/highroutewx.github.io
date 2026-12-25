@@ -50,13 +50,15 @@ check("the buttons stay clear of the camera", page("HighRouteApp.top()>0&&docume
 check("the app tells its version", page("HighRouteApp.version()") > 0, str(page("HighRouteApp.version()")))
 check("offline use is there", page("!document.getElementById('offopen').hidden") is True)
 check("the page itself is kept", until(f"!!{KEPT}.sets.page?.at", 60), str(page("HighRouteApp.kept()")))
+bar = lambda: re.findall(r"type=statusBars[^\n]*visible=(\w+)", shell("dumpsys window"))[:1] == ["true"]
+check("the clock and icons are over the map", bar() and page("HighRouteApp.top()") > 0)
 page("document.getElementById('about').showModal()"); shell("input keyevent 4"); time.sleep(2)
 check("Back closes a window", page("document.getElementById('about').open") is False and APP in front())
 
-# Full screen: only the map, and Back brings the buttons back. The phone's bars stay away
+# Full screen: only the map. Back brings the buttons, the clock and the icons back
 page("document.getElementById('bare').click()"); time.sleep(3); look("full")
-check("full screen shows only the map", page("getComputedStyle(document.getElementById('top')).display") == "none" and page(size) > tall - 10)
-shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page(size) > tall - 10 and APP in front())
+check("full screen shows only the map", page("getComputedStyle(document.getElementById('top')).display") == "none" and page(size) > tall - 10 and not bar())
+shell("input keyevent 4"); time.sleep(3); check("Back leaves full screen", page("document.body.classList.contains('bare')") is False and page(size) > tall - 10 and APP in front() and bar()); look("map")
 
 # A long press on the map opens the forecast of the spot, a tap does not
 page("[...document.querySelectorAll('#mode button')][1].click()"); time.sleep(3); shell("input tap 540 1150"); time.sleep(3)

@@ -42,6 +42,7 @@ public class Main extends Activity {
     Keep keep;                      // the copies for when there is no connection
     ValueCallback<Uri[]> choosing;  // the page waiting for a file
     boolean full;   // the map fills the whole screen, without the phone's bars
+    boolean under;  // the page has the map under the status bar
     volatile int top, left, right;  // room the camera needs on each side then, in the page's pixels
     GeolocationPermissions.Callback asking;   // the page waiting to know where it is
     boolean failed;
@@ -78,16 +79,18 @@ public class Main extends Activity {
         frame.setOnApplyWindowInsetsListener((v, in) -> {
             if (Build.VERSION.SDK_INT >= 30) {
                 Insets i = in.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
-                v.setPadding(full ? 0 : i.left, full ? 0 : i.top, full ? 0 : i.right, i.bottom);
-                if (full) room(i.top, i.left, i.right); else room(0, 0, 0);
+                boolean whole = full || under;
+                v.setPadding(whole ? 0 : i.left, whole ? 0 : i.top, whole ? 0 : i.right, i.bottom);
+                if (whole) room(i.top, i.left, i.right); else room(0, 0, 0);
                 return WindowInsets.CONSUMED;
             }
             boolean camera = Build.VERSION.SDK_INT >= 28 && in.getDisplayCutout() != null;
             int above = Math.max(camera ? in.getDisplayCutout().getSafeInsetTop() : 0, in.getSystemWindowInsetTop());
             int before = Math.max(camera ? in.getDisplayCutout().getSafeInsetLeft() : 0, in.getSystemWindowInsetLeft());
             int after = Math.max(camera ? in.getDisplayCutout().getSafeInsetRight() : 0, in.getSystemWindowInsetRight());
-            v.setPadding(full ? 0 : before, full ? 0 : above, full ? 0 : after, in.getSystemWindowInsetBottom());
-            if (full) room(above, before, after); else room(0, 0, 0);
+            boolean whole = full || under;
+            v.setPadding(whole ? 0 : before, whole ? 0 : above, whole ? 0 : after, in.getSystemWindowInsetBottom());
+            if (whole) room(above, before, after); else room(0, 0, 0);
             return in.consumeSystemWindowInsets();
         });
         setContentView(frame);
@@ -121,22 +124,23 @@ public class Main extends Activity {
         page.evaluateJavascript("globalThis.cameraRoom?.(" + t + "," + l + "," + r + ")", null);
     }
 
-    /** Over the map the status and navigation bars are hidden, and a swipe from the edge shows them for a moment. */
+    /** The status bar lies over the map, in full screen it is hidden. The navigation bar is hidden in both, and a swipe from the edge shows it for a moment. */
     void setBars() {
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
             WindowInsetsController bars = getWindow().getInsetsController();
             if (bars == null) return;
             bars.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-            if (full) bars.hide(WindowInsets.Type.systemBars()); else bars.show(WindowInsets.Type.systemBars());
-        } else getWindow().getDecorView().setSystemUiVisibility((full ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-            | View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : 0) | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            if (full) bars.hide(WindowInsets.Type.statusBars()); else bars.show(WindowInsets.Type.statusBars());
+            if (full || under) bars.hide(WindowInsets.Type.navigationBars()); else bars.show(WindowInsets.Type.navigationBars());
+        } else getWindow().getDecorView().setSystemUiVisibility((full || under ? View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION : 0) | (full ? View.SYSTEM_UI_FLAG_FULLSCREEN : 0) | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         getWindow().getDecorView().requestApplyInsets();
     }
 
     /** They can come back with the keyboard or another window */
-    @Override public void onWindowFocusChanged(boolean here) { super.onWindowFocusChanged(here); if (here && full) setBars(); }
+    @Override public void onWindowFocusChanged(boolean here) { super.onWindowFocusChanged(here); if (here && (full || under)) setBars(); }
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
@@ -179,7 +183,7 @@ public class Main extends Activity {
 
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
             if (!request.isForMainFrame()) return;
-            failed = true; full = false; setBars();
+            failed = true; full = under = false; setBars();
             view.loadDataWithBaseURL(null, "<meta name=viewport content='width=device-width'><body style='margin:0;height:100vh;display:grid;place-content:center;"
                 + "gap:20px;background:#07130f;color:#ecfaf3;font:17px/1.5 sans-serif;text-align:center'><div>High Route could not load.<br>Check your connection.</div>"
                 + "<a style='color:#04130c;background:#3fdc97;padding:12px;border-radius:12px;text-decoration:none;font-weight:bold' href='" + HOME + "'>Try again</a>", "text/html", "utf-8", null);
@@ -236,8 +240,10 @@ public class Main extends Activity {
             try { keep.map(sets); return true; } catch (JSONException | IOException e) { return false; }
         }
         @JavascriptInterface public void dropMap(String start) { keep.unmap(start); }
-        /** The page asks for the whole screen as soon as it is there. Versions that have top() leave the room for the camera to it */
+        /** Without the phone's bars. Versions that have top() leave the room for the camera to it */
         @JavascriptInterface public void full(boolean on) { runOnUiThread(() -> { if (on != full) { full = on; setBars(); } }); }
+        /** Versions that have this show the status bar over the map, once the page says that it keeps its buttons clear of it */
+        @JavascriptInterface public void under() { runOnUiThread(() -> { if (!under) { under = true; setBars(); } }); }
         @JavascriptInterface public int top() { return top; }
         @JavascriptInterface public int left() { return left; }
         @JavascriptInterface public int right() { return right; }

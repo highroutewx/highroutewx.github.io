@@ -517,13 +517,13 @@ choice("airwhat", [["aqi", "AQI"], ["smoke", "Smoke"]], "air", () => { airLayer(
 // On phones the row of forecast maps slides sideways; its end fades as long as there is more
 const rows = [$("aheads")], edges = () => rows.forEach(r => r.classList.toggle("end", r.scrollLeft + r.clientWidth >= r.scrollWidth - 4)); rows.forEach(r => { r.onscroll = edges; r.addEventListener("click", e => e.target.closest("button")?.scrollIntoView({ block: "nearest", inline: "nearest", behavior: "smooth" })) }); map.on("resize", edges);
 document.addEventListener("mode", () => { rows.forEach(r => { const on = r.querySelector("[aria-pressed=true]"); if (on) r.scrollLeft = on.offsetLeft - r.offsetLeft - 60 }); edges() });
-// The Android app: the map fills the screen, and buttons and windows keep clear of the camera. The app calls this when the room changes. Its first versions could not
+// The Android app: the map fills the screen, and buttons and windows keep clear of the camera and the status bar. The app calls this when the room changes. Its first versions could not, and until 1.18 the status bar was always hidden
 const whole = !!offline.app?.top; function cameraRoom(top, left = 0, right = 0) { for (const [k, px] of Object.entries({ up: top, lt: left, rt: right })) document.documentElement.style.setProperty("--" + k, px + "px"); globalThis.above = top; lift() }
-if (whole) { document.body.classList.add("whole"); cameraRoom(offline.app.top(), offline.app.left(), offline.app.right()); offline.app.full(true) }
+if (whole) { document.body.classList.add("whole"); cameraRoom(offline.app.top(), offline.app.left(), offline.app.right()); if (offline.app.under) { offline.app.under(); document.body.classList.add("under") } else offline.app.full(true) }
 // Full screen, on phones: only the map. The app hides the bars of the phone too, browsers do where they can
 const bare = on => {
   document.body.classList.toggle("bare", on); $("bare").setAttribute("aria-pressed", on); $("bare").setAttribute("aria-label", on ? "Leave full screen" : "Full screen"); $("bare").title = on ? "Leave full screen" : "Full screen"; menu(false);
-  if (whole) return; if (offline.app?.full) offline.app.full(on); else if (on) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => { }); else if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
+  if (whole && !offline.app.under) return; if (offline.app?.full) offline.app.full(on); else if (on) document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => { }); else if (document.fullscreenElement) document.exitFullscreen().catch(() => { });
 };
 $("bare").onclick = () => bare(!document.body.classList.contains("bare")); document.addEventListener("fullscreenchange", () => { if (!document.fullscreenElement && document.body.classList.contains("bare")) bare(false) });
 let me = null;
