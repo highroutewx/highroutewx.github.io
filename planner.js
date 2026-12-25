@@ -135,13 +135,7 @@ $("map").addEventListener("click", e => {
 }, true);
 function zoomByClicks() { clearTimeout(zoomBack); if (drawing) map.doubleClickZoom.disable(); else zoomBack = setTimeout(() => map.doubleClickZoom.enable(), 500) }
 
-// ---- Heights, from the same terrain data as Snow Stake's shading: a picture whose colors are meters
-const grounds = new Map();
-function groundAt(z, x, y) {
-  const k = [z, x, y].join("/"); let had = grounds.get(k); if (had) return had;
-  had = (async () => { const m = await createImageBitmap(await fetched(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${k}.png`, "blob"), { colorSpaceConversion: "none", premultiplyAlpha: "none" }), c = new OffscreenCanvas(256, 256).getContext("2d", { willReadFrequently: true }); c.drawImage(m, 0, 0); m.close(); const d = c.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536); for (let i = 0; i < 65536; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; return h })();
-  had.catch(() => grounds.delete(k)); grounds.set(k, had); if (grounds.size > 80) grounds.delete(grounds.keys().next().value); return had;
-}
+// ---- Heights along the line
 async function heights(list) {
   const z = list.at(-1).d > 60000 ? 12 : 13, all = 256 * 2 ** z, spots = list.map(s => { const [x, y] = trails.unit(s.lat, s.lon).map(v => v / trails.SIDE / 2 ** trails.Z * all - .5); return [x, y] }), need = new Map(), tile = (x, y) => [Math.floor(x / 256), Math.floor(y / 256)].join();
   for (const [x, y] of spots) for (const [a, b] of [[0, 0], [1, 0], [0, 1], [1, 1]]) { const k = tile(Math.floor(x) + a, Math.floor(y) + b); if (!need.has(k)) need.set(k, null) }

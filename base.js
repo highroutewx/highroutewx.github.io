@@ -119,17 +119,27 @@ const Paths = L.GridLayer.extend({ createTile({ x, y, z }, done) {
 } });
 const strength = () => { map.getPane("paths").style.opacity = set.mode === "route" ? 1 : .55 }; document.addEventListener("mode", strength); strength();   // lighter under the weather
 
+// ---- Slope angles (slope.js), under the weather. The data is finest at zoom 13; along a route kept for use without a connection it is there up to 12
+map.createPane("slope").style.cssText = "z-index:287;pointer-events:none";
+const Slopes = L.GridLayer.extend({ createTile(at, done) {
+  const px = devicePixelRatio > 1 ? 512 : 256, c = el("canvas", { width: px, height: px }), n = 2 ** at.z, draw = from => slope.picture(at.z, (at.x % n + n) % n, at.y, px, from, groundAt);
+  (offline.off() ? draw(12) : draw(13).catch(() => draw(12))).then(p => { c.getContext("2d").putImageData(new ImageData(p, px, px), 0, 0); done(null, c) }, e => done(e, c)); return c;
+} });
+const slopeKey = L.control({ position: innerWidth > 760 ? "bottomright" : "topleft" }); slopeKey.onAdd = () => el("div", { id: "slopekey", hidden: true, role: "img", ariaLabel: "Slope angle: " + slope.LEVELS.map((l, i) => slope.names[i]).join(", ") }, el("b", { textContent: "Slope" }), ...slope.LEVELS.map(([from, ...c], i) => { const s = el("span", { textContent: i + 1 < slope.LEVELS.length ? from + "°" : from + "°+", title: slope.names[i] }); s.style.setProperty("--c", `rgb(${c})`); return s })); slopeKey.addTo(map);
+const slopeLook = () => { map.getPane("slope").style.opacity = set.mode === "route" ? .5 : 1 }; document.addEventListener("mode", slopeLook); slopeLook();   // fainter under a route's hazards
+
 // ---- Over the pictures (features.js): contour lines, then roads, trails and names, all above the weather's colors. The other maps have their own
 [["contours", 341], ["features", 343]].forEach(([p, z]) => { map.createPane(p).style.cssText = `z-index:${z};pointer-events:none` });
 let library; const drawing = () => library ??= new Promise((done, fail) => document.head.append(el("script", { src: "features.js", onload: done, onerror: () => fail(Error("features.js")) }))).catch(e => { library = null; throw e });
 const TOPS = {
+  slope: { text: " Slope angle", from: 12, always: true, soft: "Zoom in to see it.", make: async () => new Slopes({ pane: "slope", minZoom: 12, maxZoom: 22, updateWhenZooming: false }), failed: "", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' },
   paths: { text: " Bold trails and roads", from: 12, always: true, make: async kind => new Paths({ pane: "paths", minZoom: 12, maxZoom: 22, roads: kind !== "trails" }), failed: "", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Motorized trails: US Forest Service, USGS' },
   features: { text: " Roads and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   contours: { text: " Contour lines", from: 10, make: unit => featureLayer.contours("contours", unit), failed: "Contour lines could not be loaded.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' } };
 for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
 function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
 async function top(k) {
-  const t = TOPS[k], unit = t.always ? pictures() ? "trails" : "roads " + set.base : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
+  const t = TOPS[k], unit = t.soft ? "" : t.always ? pictures() ? "trails" : "roads " + set.base : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.soft) { t.note.textContent = set[k] && !on() ? t.soft : ""; slopeKey.getContainer().hidden = !on() } else if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
   if (!on() || t.unit !== unit) off(t); if (!on()) return; const size = map.getSize().toString(); if (!t.shown && !t.always && t.size !== size) { t.unit = null; t.size = size }   // one that was away while the window changed keeps its old size: made anew
   try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit); closed() } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }
@@ -199,6 +209,6 @@ function base() {
 }
 const dashes = (dash, text, color = INK) => { const s = el("span"); s.innerHTML = `<svg width="30" height="8" aria-hidden="true"><path d="M3 4H27" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M1 4H29" stroke="${color}" stroke-width="2.4" stroke-dasharray="${dash}"/></svg>`; s.append(text); return s };
 TOPS.paths.row.append(el("div", { className: "ways" }, dashes("11 3 2 3", "Motor vehicles"), dashes("4 3", "Other trails"), dashes("11 3 2 3", "Closed or private", SHUT)));
-$("over").append(TOPS.paths.row, TOPS.features.row, TOPS.contours.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
+$("over").append(TOPS.paths.row, TOPS.features.row, TOPS.contours.row, TOPS.slope.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
 map.on("zoomend", () => { lines(); tops() }); map.on("moveend", pictureDate); document.addEventListener("units", tops);
 })();

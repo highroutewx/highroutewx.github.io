@@ -271,3 +271,9 @@ Built in December 2026. rivers.json lists the gauges by the land that drains to 
 ## Times of a route
 
 Built in December 2026. A route's times (start, stops, hazards, plots, exported notes) are in the time zone where it starts (zone.js), named beside the start where that differs from the device's. The zone comes from Open-Meteo, or the National Weather Service where that fails, and is kept on the device, so that it is there without a connection; until it is known, times are the device's, and the page says so. A route over a zone's border keeps the zone of its start. The forecast of a single spot, the map's time bar and the Android widgets still use the device's time zone.
+
+## Slope angle
+
+Built in December 2026 (slope.js, base.js). A switch in the map button, off at first, for all three tabs, from zoom 12. Drawn on the device from the Terrain Tiles at zoom 13 (12 without a connection, or where 13 fails), with nearly CalTopo's seven colors from 27 degrees on. At half strength while the route tab is open, whose hazards use the same yellow and red. The key is above the scale, on phones under the header. In the app it is there without a connection where the terrain along a route was downloaded to zoom 12.
+
+A runout layer made the same way was timed with runout.js at zoom 12 around Berthoud Pass, at 18 degrees with 3 km around the view, on a computer: a phone's view at zoom 13 took 1.8 seconds, a computer's 3.4. Not built.

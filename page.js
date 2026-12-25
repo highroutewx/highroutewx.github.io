@@ -3,7 +3,7 @@
 const $ = id => document.getElementById(id), W = weather, MINUTE = 60e3;
 const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e };
 const saved = (() => { try { return JSON.parse(localStorage.getItem("highroute")) ?? {} } catch { return {} } })();
-const set = { on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", sky: "color", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
+const set = { slope: false, on: { radar: true, warnings: true, stations: false, lightning: false }, kind: "type", sky: "color", hours: 1, base: "terrain", what: "snow", snow: 24, rain: 24, hail: 24, mode: "now", ahead: "rain", metric: !/US|LR|MM/.test(new Intl.Locale(navigator.language).maximize().region ?? "US"), at: [44, -108, 5], ...saved };
 if (!Array.isArray(set.at) || set.at.length !== 3 || !set.at.every(Number.isFinite)) set.at = [44, -108, 5]; if (!set.on || typeof set.on !== "object") set.on = { radar: true, warnings: true, fronts: true };   // damaged settings must not keep the map from opening
 if (set.on.fronts === undefined) set.on.fronts = true; set.air ??= "aqi"; set.keys ??= false;
 for (const k of ["meters", "cm"]) if (set[k] === undefined) set[k] = set.metric;   // heights and precipitation each have a unit of their own
@@ -46,6 +46,13 @@ function picture(url, v, pane, opacity) {
   return p.addTo(map);
 }
 // The radar, drawn here from the service's small pictures: smooth, and by type in more shades. Without the pictures of the rates it keeps the service's few levels
+// ---- Heights, from the same terrain data as Snow Stake's shading: a picture whose colors are meters
+const grounds = new Map();
+function groundAt(z, x, y) {
+  const k = [z, x, y].join("/"); let had = grounds.get(k); if (had) return had;
+  had = (async () => { const m = await createImageBitmap(await fetched(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${k}.png`, "blob"), { colorSpaceConversion: "none", premultiplyAlpha: "none" }), c = new OffscreenCanvas(256, 256).getContext("2d", { willReadFrequently: true }); c.drawImage(m, 0, 0); m.close(); const d = c.getImageData(0, 0, 256, 256).data, h = new Float32Array(65536); for (let i = 0; i < 65536; i++) h[i] = d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768; return h })();
+  had.catch(() => grounds.delete(k)); grounds.set(k, had); if (grounds.size > 120) grounds.delete(grounds.keys().next().value); return had;
+}
 async function pixels(url) { const m = await createImageBitmap(await fetched(url, "blob")), c = Object.assign(document.createElement("canvas"), { width: m.width, height: m.height }), x = c.getContext("2d", { willReadFrequently: true }); x.drawImage(m, 0, 0); m.close(); return { c, x, image: x.getImageData(0, 0, c.width, c.height) } }
 function shaded(v, time) {
   const p = L.imageOverlay("data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7", v.bounds, { pane: "radar", opacity: 0 }); let gone = false, url;
