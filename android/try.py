@@ -180,7 +180,7 @@ check("the route opens there too", page(OPEN) is True and until(READY, 40)); tim
 said = page("document.querySelector('#trip .keeping').textContent"); check("it says what the forecast is from", "Forecast from" in str(said), str(said))
 WATER = "Some hazards may be missing: water levels at stream crossings could not be loaded."   # not kept for offline use, and the page says so
 check("nothing else of the route is missing", "could not be" not in page("document.getElementById('trip').textContent").replace(WATER, ""), page("document.getElementById('trip').textContent")[:600])
-told = lambda s: [t.split(" Wind may have loaded")[0] for t in json.loads(s)[1:] if t != WATER and not t.startswith("Blowing snow possible")]   # our estimate depends on which service gave the forecast
+told = lambda s: [t.split(" Wind may have loaded")[0] for t in json.loads(s)[1:] if t and t != WATER and not t.startswith("Blowing snow possible")]   # our estimate depends on which service gave the forecast
 check("the same hazards as with a connection", told(gone) == told(online), f"{online} {gone}")
 check("with its contour lines", until("(()=>{const l=Object.values(map._layers).find(l=>l.getMaplibreMap);return !!l&&l.getMaplibreMap().queryRenderedFeatures({layers:['contour']}).length>5})()", 30))
 check("the kept map is drawn", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 1)
