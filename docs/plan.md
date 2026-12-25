@@ -32,7 +32,7 @@ Conditions mode:
 
 In either mode:
 - Avalanche forecasts: clicking shows a small popup with the danger by elevation band and the top two or three problems of the day with their danger roses.
-- Right click (long press on phones): a spot forecast like Snow Stake's, adding rain, mix, lightning and hail.
+- Right click or Ctrl+click (long press on phones): a spot forecast like Snow Stake's, adding rain, mix, lightning and hail.
 
 ### 2. Route planner
 - Draw a route (with an option to snap to roads and trails) or import one (KML, GPX, GeoJSON).

@@ -160,7 +160,7 @@ function runAhead() {
 $("ahplay").onclick = () => { if (playAhead) return stopAhead(); if (!hoursAhead.length) return; runAhead(); prepare(); aheadIcon() };
 $("ahback").onclick = () => { stopAhead(); go(step - 1) }; $("ahnext").onclick = () => { stopAhead(); go(step + 1) }; let sliding; $("ahslide").oninput = () => { stopAhead(); step = +$("ahslide").value; timeLabel(); clearTimeout(sliding); sliding = setTimeout(drawAhead, 120) };
 
-// ---- One spot: right click or a long press; with a mouse, also a click while the forecast shows
+// ---- One spot: right click, Ctrl and click, or a long press
 let asking = 0;
 const amount = (v, snow) => { const n = set.cm ? (snow ? v : v) : snow ? v / 2.54 : v / 25.4, unit = set.cm ? (snow ? " cm" : " mm") : '"'; return n < (set.cm ? .1 : .01) ? "0" : n < (snow ? 1 : set.cm ? 1 : .1) ? `<${snow || set.cm ? 1 : ".1"}${unit}` : (snow || set.cm ? Math.round(n) : n.toFixed(1)) + unit };
 const NS = "http://www.w3.org/2000/svg", svg = (tag, at = {}, ...kids) => { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); e.append(...kids); return e };
@@ -217,8 +217,11 @@ async function spotForecast(latlng) {
   } catch { if (mine === asking) { held.delete(`spot ${lat.toFixed(3)} ${lng.toFixed(3)}`); body.replaceChildren(title, el("p", { textContent: "This forecast could not be loaded. Try again." })); p.update() } }
 }
 map.on("contextmenu", e => { L.DomEvent.preventDefault(e.originalEvent); spotForecast(e.latlng) });
-const touched = e => e.pointerType ? e.pointerType !== "mouse" : matchMedia("(hover:none)").matches; let hint;
-map.on("click", e => { if (!ahead()) return; if (!touched(e.originalEvent)) return spotForecast(e.latlng); trouble("hold", "Hold the map for a spot forecast."); clearTimeout(hint); hint = setTimeout(() => trouble("hold"), 4000) });
+const touched = e => e.pointerType ? e.pointerType !== "mouse" : matchMedia("(hover:none)").matches; let hint, told = false;   // with a mouse, said once
+$("map").addEventListener("click", e => {   // before the map and the lines on it, so that the click does nothing else
+  if (!e.ctrlKey || e.button || touched(e) || e.target.closest(".leaflet-control, .leaflet-popup, button, a")) return; e.stopImmediatePropagation(); e.preventDefault(); if (!map.dragging.moved()) spotForecast(map.mouseEventToLatLng(e));
+}, true);
+map.on("click", e => { if (!ahead()) return; const finger = touched(e.originalEvent); if (!finger && told) return; told ||= !finger; trouble("hold", finger ? "Hold the map for a spot forecast." : "Right-click the map for a spot forecast."); clearTimeout(hint); hint = setTimeout(() => trouble("hold"), 4000) });
 map.on("popupopen", e => { if (!e.popup.getContent().classList?.contains("spotf")) document.body.classList.remove("spotting") });
 
 // ---- Switching between now and the forecast
