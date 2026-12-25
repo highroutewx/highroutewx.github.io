@@ -125,21 +125,45 @@ const Slopes = L.GridLayer.extend({ createTile(at, done) {
   const px = devicePixelRatio > 1 ? 512 : 256, c = el("canvas", { width: px, height: px }), n = 2 ** at.z, draw = from => slope.picture(at.z, (at.x % n + n) % n, at.y, px, from, groundAt);
   (offline.off() ? draw(12) : draw(13).catch(() => draw(12))).then(p => { c.getContext("2d").putImageData(new ImageData(p, px, px), 0, 0); done(null, c) }, e => done(e, c)); return c;
 } });
-const slopeKey = L.control({ position: innerWidth > 760 ? "bottomright" : "topleft" }); slopeKey.onAdd = () => el("div", { id: "slopekey", hidden: true, role: "img", ariaLabel: "Slope angle: " + slope.LEVELS.map((l, i) => slope.names[i]).join(", ") }, el("b", { textContent: "Slope" }), ...slope.LEVELS.map(([from, ...c], i) => { const s = el("span", { textContent: i + 1 < slope.LEVELS.length ? from + "°" : from + "°+", title: slope.names[i] }); s.style.setProperty("--c", `rgb(${c})`); return s })); slopeKey.addTo(map);
-const slopeLook = () => { map.getPane("slope").style.opacity = set.mode === "route" ? .5 : 1 }; document.addEventListener("mode", slopeLook); slopeLook();   // fainter under a route's hazards
+const colorKey = (id, name, about, parts) => { const c = L.control({ position: innerWidth > 760 ? "bottomright" : "topleft" }); c.onAdd = () => el("div", { id, className: "colorkey", hidden: true, role: "img", ariaLabel: about + ": " + parts.map(p => p[1]).join(", ") }, el("b", { textContent: name }), ...parts.map(([text, title, color]) => { const s = el("span", { textContent: text, title }); s.style.setProperty("--c", `rgb(${color})`); return s })); c.addTo(map); return c.getContainer() };
+const slopeKey = colorKey("slopekey", "Slope", "Slope angle", slope.LEVELS.map(([from, ...c], i) => [i + 1 < slope.LEVELS.length ? from + "°" : from + "°+", slope.names[i], c]));
+
+// ---- Avalanche runout (reaches.js), worked out by helpers beside the page, for one square of zoom 12 after the other: first what is nearest to the middle of the map
+map.createPane("runout").style.cssText = "z-index:286;pointer-events:none";
+const runKey = colorKey("runkey", "Runout", "Smallest avalanche that could reach a place", reaches.COLORS.map((c, i) => ["D" + (i + 1), i ? `Size D${i + 1}` : "Size D1, and slopes that can release", c]));
+const reached = new Map(), queued = []; let runners = null, busy = 0, runId = 0; const running = new Map();
+function hire() {
+  if (runners) return; const fail = why => { for (const job of running.values()) job.no(Error(why)); running.clear(); busy = 0; runners?.forEach(w => w.terminate()); runners = null; next() };
+  runners = Array.from({ length: (navigator.hardwareConcurrency ?? 2) >= 4 ? 2 : 1 }, () => { const w = new Worker("reaches.js"); w.onerror = () => fail("runout"); w.onmessage = ({ data }) => { const job = running.get(data.id); running.delete(data.id); w.busy = false; busy--; data.error ? job?.no(Error(data.error)) : job?.ok(data.out); next() }; return w });
+}
+function next() {
+  runKey.firstChild.textContent = busy || queued.length ? "Runout…" : "Runout"; if (!queued.length) return; try { hire() } catch { queued.splice(0).forEach(j => j.no(Error("runout"))); runKey.firstChild.textContent = "Runout"; return }
+  const free = runners.find(w => !w.busy); if (!free) return; const c = map.project(map.getCenter(), 12).divideBy(256), far = j => Math.hypot(j.x + .5 - c.x, j.y + .5 - c.y); queued.sort((a, b) => far(a) - far(b)); const job = queued.shift(); free.busy = true; busy++;
+  reaches.ground(job.x, job.y, groundAt).then(({ margin, ...g }) => { if (!runners?.includes(free)) return job.no(Error("runout")); const id = ++runId; running.set(id, job); free.postMessage({ id, g, margin }, [g.h.buffer]) }, e => { free.busy = false; busy--; job.no(e); next() }); next();
+}
+function reachIn(x, y) {
+  const k = x + "/" + y; let had = reached.get(k); if (had) { reached.delete(k); reached.set(k, had); return had }
+  had = new Promise((ok, no) => queued.push({ x, y, ok, no })); had.catch(() => { if (reached.get(k) === had) reached.delete(k) }); reached.set(k, had); if (reached.size > 60) reached.delete(reached.keys().next().value); next(); return had;
+}
+const Runs = L.GridLayer.extend({ createTile(at, done) {
+  const px = devicePixelRatio > 1 ? 512 : 256, c = el("canvas", { width: px, height: px }), n = 2 ** at.z, x = (at.x % n + n) % n, f = 2 ** (at.z - 12);
+  reachIn(Math.floor(x / f), Math.floor(at.y / f)).then(got => { c.getContext("2d").putImageData(new ImageData(reaches.picture(got, at.z, x, at.y, px), px, px), 0, 0); done(null, c) }, e => { TOPS.runout.note.textContent = TOPS.runout.failed; done(e, c) }); return c;
+} });
+const slopeLook = () => ["slope", "runout"].forEach(p => { map.getPane(p).style.opacity = set.mode === "route" ? .5 : 1 }); document.addEventListener("mode", slopeLook); slopeLook();   // fainter under a route's hazards
 
 // ---- Over the pictures (features.js): contour lines, then roads, trails and names, all above the weather's colors. The other maps have their own
 [["contours", 341], ["features", 343]].forEach(([p, z]) => { map.createPane(p).style.cssText = `z-index:${z};pointer-events:none` });
 let library; const drawing = () => library ??= new Promise((done, fail) => document.head.append(el("script", { src: "features.js", onload: done, onerror: () => fail(Error("features.js")) }))).catch(e => { library = null; throw e });
 const TOPS = {
-  slope: { text: " Slope angle", from: 12, always: true, soft: "Zoom in to see it.", make: async () => new Slopes({ pane: "slope", minZoom: 12, maxZoom: 22, updateWhenZooming: false }), failed: "", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' },
+  slope: { text: " Slope angle", from: 12, always: true, soft: "Zoom in to see it.", key: slopeKey, other: "runout", make: async () => new Slopes({ pane: "slope", minZoom: 12, maxZoom: 22, updateWhenZooming: false }), failed: "", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' },
+  runout: { text: " Avalanche runout", from: 12, always: true, soft: "Zoom in to see it.", key: runKey, other: "slope", make: async () => new Runs({ pane: "runout", minZoom: 12, maxZoom: 22, updateWhenZooming: false }), failed: "Runout could not be worked out for all of the map.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' },
   paths: { text: " Bold trails and roads", from: 12, always: true, make: async kind => new Paths({ pane: "paths", minZoom: 12, maxZoom: 22, roads: kind !== "trails" }), failed: "", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>. Motorized trails: US Forest Service, USGS' },
   features: { text: " Roads and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   contours: { text: " Contour lines", from: 10, make: unit => featureLayer.contours("contours", unit), failed: "Contour lines could not be loaded.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' } };
-for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
+for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; const o = t.other; if (o && set[k] && set[o]) { set[o] = TOPS[o].box.checked = false; top(o) } keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
 function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
 async function top(k) {
-  const t = TOPS[k], unit = t.soft ? "" : t.always ? pictures() ? "trails" : "roads " + set.base : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.soft) { t.note.textContent = set[k] && !on() ? t.soft : ""; slopeKey.getContainer().hidden = !on() } else if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
+  const t = TOPS[k], unit = t.soft ? "" : t.always ? pictures() ? "trails" : "roads " + set.base : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.soft) { t.note.textContent = set[k] && !on() ? t.soft : ""; t.key.hidden = !on() } else if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
   if (!on() || t.unit !== unit) off(t); if (!on()) return; const size = map.getSize().toString(); if (!t.shown && !t.always && t.size !== size) { t.unit = null; t.size = size }   // one that was away while the window changed keeps its old size: made anew
   try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit); closed() } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }
@@ -209,6 +233,6 @@ function base() {
 }
 const dashes = (dash, text, color = INK) => { const s = el("span"); s.innerHTML = `<svg width="30" height="8" aria-hidden="true"><path d="M3 4H27" stroke="#fff" stroke-width="5" stroke-linecap="round"/><path d="M1 4H29" stroke="${color}" stroke-width="2.4" stroke-dasharray="${dash}"/></svg>`; s.append(text); return s };
 TOPS.paths.row.append(el("div", { className: "ways" }, dashes("11 3 2 3", "Motor vehicles"), dashes("4 3", "Other trails"), dashes("11 3 2 3", "Closed or private", SHUT)));
-$("over").append(TOPS.paths.row, TOPS.features.row, TOPS.contours.row, TOPS.slope.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
+$("over").append(TOPS.paths.row, TOPS.features.row, TOPS.contours.row, TOPS.slope.row, TOPS.runout.row, dayRow); choice("base", Object.entries(BASE).map(([k, [name]]) => [k, name]), "base", base); [...$("base").children].forEach((b, i) => { b.dataset.k = Object.keys(BASE)[i] }); base();
 map.on("zoomend", () => { lines(); tops() }); map.on("moveend", pictureDate); document.addEventListener("units", tops);
 })();
