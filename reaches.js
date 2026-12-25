@@ -10,16 +10,16 @@ globalThis.reaches = (() => {
   const sizes = () => table ??= Uint8Array.from({ length: MOSTS * ANGLES }, (_, i) => { const most = 1.5 + Math.floor(i / ANGLES) * .05, angle = 18 + i % ANGLES * .1 + 1e-6; for (let s = 1; s < 5; s++) if (angle >= Math.min(runout.angleOf(s), runout.angleOn(s, most))) return s; return 5 });
   /** g: { h, w, n, cell } as in runout.js, with margin cells around the square. Gives a size for each cell of the square and RIM more around it, NONE where nothing gets */
   function work(g, margin) {
-    const { h, w, n, cell } = g, faces = runout.starts(g), flow = runout.flows(g), many = new Uint32Array(w * n), best = new Uint8Array(w * n).fill(NONE), by = sizes(), ends = [];
+    const { h, w, n, cell } = g, faces = runout.starts(g), flow = runout.flows(g), room = runout.rooms(g, faces), THIN = 1 << 30, many = new Uint32Array(w * n), best = new Uint8Array(w * n).fill(NONE), by = sizes(), ends = [];
     let at = new Int32Array(1 << 20), angle = new Uint8Array(1 << 20), c = 0;   // every path, one after the other. angle: tenths of a degree above 18; 255 for the slope itself
     const more = () => { const a = new Int32Array(at.length * 2), b = new Uint8Array(at.length * 2); a.set(at); b.set(angle); at = a; angle = b };
-    for (let i = 0; i < w * n; i++) if (faces[i] >= 0) { flow.run(i, LEAST, (j, t) => { if (c === at.length) more(); many[j]++; at[c] = j; angle[c++] = t === Infinity ? 255 : Math.max(0, Math.min(ANGLES - 1, Math.floor((Math.atan(t) / RAD - 18) * 10 + 1e-6))) }); ends.push(c) }
+    for (let i = 0; i < w * n; i++) if (faces[i] >= 0) { flow.run(i, LEAST, (j, t, f) => { if (c === at.length) more(); if (f) many[j]++; at[c] = f ? j : j | THIN; angle[c++] = t === Infinity ? 255 : Math.max(0, Math.min(ANGLES - 1, Math.floor((Math.atan(t) / RAD - 18) * 10 + 1e-6))) }, room[i]); ends.push(c) }
     let from = 0; for (const to of ends) {
       // How large the path can get: by the slopes that come together in the lowest quarter of its usual run-out, as on the mapped paths
-      const top = h[at[from]]; let low = Infinity; for (let k = from; k < to; k++) if (angle[k] >= 30 && h[at[k]] < low) low = h[at[k]];
-      const line = low + (top - low) / 4, there = []; for (let k = from; k < to; k++) if (angle[k] >= 30 && h[at[k]] <= line) there.push(many[at[k]]); there.sort((a, b) => a - b);
+      const top = h[at[from]]; let low = Infinity; for (let k = from; k < to; k++) if (angle[k] >= 30 && at[k] < THIN && h[at[k]] < low) low = h[at[k]];
+      const line = low + (top - low) / 4, there = []; for (let k = from; k < to; k++) if (angle[k] >= 30 && at[k] < THIN && h[at[k]] <= line) there.push(many[at[k]]); there.sort((a, b) => a - b);
       const most = there.length ? runout.mostOf(there[there.length >> 1] * cell * cell) : 5, row = Math.round((most - 1.5) / .05) * ANGLES;
-      for (let k = from; k < to; k++) { const s = angle[k] === 255 ? 1 : by[row + angle[k]]; if (s < best[at[k]]) best[at[k]] = s } from = to;
+      for (let k = from; k < to; k++) { const j = at[k] & THIN - 1, s = Math.max(at[k] < THIN ? 1 : 4, angle[k] === 255 ? 1 : by[row + angle[k]]); if (s < best[j]) best[j] = s } from = to;
     }
     const W = SIDE + 2 * RIM, out = new Uint8Array(W * W), off = margin - RIM; for (let y = 0; y < W; y++) out.set(best.subarray((y + off) * w + off, (y + off) * w + off + W), y * W); return out;
   }
