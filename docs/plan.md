@@ -171,7 +171,7 @@ Also flag any flash flood or blizzard warning the route passes through: simpler 
 
 ## Sun and snow along a route
 
-- Sun exposure (`sun.js`): night, twilight (sun up to 6° below the horizon), shade or sun for where the traveler is at each moment. The terrain is followed toward the sun for 30 km in the elevation tiles (zoom 13 or 12 close by, 12 to 3 km, 10 beyond, saved with the route for offline use). Dense trees (60% or more within 90 m) count as shade. Without the terrain (routes over 200 km, or while it loads) it says daylight.
+- Sun exposure (`sun.js`): night, twilight (sun up to 6° below the horizon), shade or sun for where the traveler is at each moment. The terrain is followed toward the sun for 30 km in the elevation tiles (zoom 13 or 12 close by, 12 to 3 km, 10 beyond, saved with the route for offline use). Trees are not counted, as the user wants. Without the terrain (routes over 200 km, or while it loads) it says daylight.
 - Snow depth (`hazard.pack`), only where half an inch or more is expected on the route: the depth used for avalanches at that sample, then hour by hour the forecast's new snow (Snow Stake's totals), settling as in FSM (Essery, 2015), melt by degree-days that grow from December to June, and rain. Not in it: wind, aspect and shade.
 - The Android app shows the status bar over the map (`HighRouteApp.under()`), white on a shadow that fades into the map; full screen hides it. Earlier versions of the app keep it hidden always.
 
