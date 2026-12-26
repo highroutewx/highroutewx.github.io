@@ -35,7 +35,7 @@ In either mode:
 - Right click or Ctrl+click (long press on phones): a spot forecast like Snow Stake's, adding rain, mix, lightning and hail.
 
 ### 2. Route planner
-- Draw a route (with an option to snap to roads and trails) or import one (KML, GPX, GeoJSON).
+- Draw a route (with an option to snap to roads and trails; its points show and move only while Draw is on, with small ones halfway between them to drag) or import one (KML, GPX, GeoJSON).
 - Waypoints with arrival and departure times (departure only at the start, arrival only at the end).
 - Forecast along the route: the traveler moves along the line and waits at each waypoint from arrival to departure. Pace from the terrain and a travel type (hike, ski and so on), scaled so each leg fits between one departure and the next arrival.
 - A detailed forecast of the trip as planned.

@@ -74,6 +74,11 @@ globalThis.trip = (() => {
     return line.filter((_, i) => keep[i]);
   }
   /** The place on a line closest to a point: { at: [lat, lon], i: after which point of the line, d: meters along, far: meters off } */
+  // The part of a line between two distances along it, with its ends
+  function piece(line, from, to) {
+    const out = []; let d = 0; for (let i = 1; i < line.length; i++) { const [p, q] = [line[i - 1], line[i]], m = meters(p, q), at = x => { const f = m ? Math.min(1, Math.max(0, (x - d) / m)) : 0; return [p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])] }; if (d + m >= from && !out.length) out.push(at(from)); if (out.length) { if (d + m >= to || i === line.length - 1) { out.push(at(to)); break } if (d + m > from) out.push(q) } d += m }
+    return out;
+  }
   function onLine(line, p, from = 0) {
     const w = Math.cos(p[0] * RAD); let best = null, d = 0;
     for (let i = 0; i + 1 < line.length; i++) { const [a, b] = [line[i], line[i + 1]], dx = (b[1] - a[1]) * w, dy = b[0] - a[0], n = dx * dx + dy * dy, t = n ? Math.min(1, Math.max(0, ((p[1] - a[1]) * w * dx + (p[0] - a[0]) * dy) / n)) : 0, at = [a[0] + t * dy, a[1] + t * (b[1] - a[1])], far = meters(p, at), l = meters(a, b); if (d + t * l >= from && (!best || far < best.far)) best = { at, i, d: d + t * l, far }; d += l }
@@ -154,5 +159,5 @@ globalThis.trip = (() => {
   function hours(list, plan, all) {
     const out = []; for (let t = Math.floor(plan.start / HOUR) * HOUR; t < Math.max(plan.end, plan.start + 1); t += HOUR) { const a = Math.max(t, plan.start), b = Math.min(t + HOUR, plan.end), at = where(list, plan, (a + b) / 2), w = weather(all, at.d, Math.min(t + HOUR - 1, Math.max(t + 1, (a + b) / 2))); if (!w) { out.push(null); continue } const part = (b - a) / HOUR; out.push({ ...w, t: a, end: b, water: w.water * part, snow: w.snow * part, at }) } return out;
   }
-  return { gpx, clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, onLine, samples, spacing, smooth, climb, minutes, schedule, timeAt, moved, passes, where, places, weather, hours };
+  return { gpx, clock, part, reached, left, join, again, HOUR, TYPES, PACES, meters, long, readJSON, readXML, simplify, piece, onLine, samples, spacing, smooth, climb, minutes, schedule, timeAt, moved, passes, where, places, weather, hours };
 })();
