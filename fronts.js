@@ -46,7 +46,7 @@ globalThis.fronts = (() => {
     x.textAlign = "center"; x.textBaseline = "middle"; const taken = [];
     for (const [list, letter, color] of [[chart.lows, "L", "#ff5a5a"], [chart.highs, "H", "#62a8ff"]]) for (const { mb, at } of [...list].sort((a, b) => letter === "L" ? a.mb - b.mb : b.mb - a.mb)) {
       const [px, py] = project(at); if (px < -20 || py < -20 || px > w + 20 || py > h + 20 || taken.some(q => Math.hypot(q[0] - px, q[1] - py) < 34 * size)) continue; taken.push([px, py]);
-      for (const [words, font, dy, wide] of [[letter, `800 ${25 * size}px Sora,sans-serif`, 0, 5], [String(mb), `700 ${11 * size}px Sora,sans-serif`, 19, 3.5]]) { x.font = font; x.strokeStyle = "#04130c"; x.lineWidth = wide * size; x.strokeText(words, px, py + dy * size); x.fillStyle = dy ? "#fff" : color; x.fillText(words, px, py + dy * size) }
+      for (const [words, font, dy, wide] of [[letter, `800 ${25 * size}px Figtree,sans-serif`, 0, 5], [String(mb), `700 ${11 * size}px Figtree,sans-serif`, 19, 3.5]]) { x.font = font; x.strokeStyle = "#04130c"; x.lineWidth = wide * size; x.strokeText(words, px, py + dy * size); x.fillStyle = dy ? "#fff" : color; x.fillText(words, px, py + dy * size) }
     }
   }
   return { LIST, COLORS, text, wanted, read, merge, pick, curve, draw };
