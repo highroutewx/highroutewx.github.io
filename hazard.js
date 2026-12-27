@@ -17,6 +17,8 @@ globalThis.hazard = (() => {
   const inRing = (ring, x, y) => { let on = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [ax, ay] = ring[i], [bx, by] = ring[j]; if (ay > y !== by > y && x < (bx - ax) * (y - ay) / (by - ay) + ax) on = !on } return on };
   const zoneAt = (list, lat, lon) => list.find(({ box: [a, b, c, d], polygons }) => lon >= a && lon <= b && lat >= c && lat <= d && polygons.some(([outer, ...holes]) => inRing(outer, lon, lat) && !holes.some(h => inRing(h, lon, lat)))) ?? null;
   const levelAt = (z, t) => z.level && (z.from === null || t >= z.from - HOUR) && (z.until === null || t < z.until) ? z.level : 0;
+  /** Whether a time is in the day after a zone's forecast ends. The map of the zones has only today's level: tomorrow's is in the zone's own forecast (bulletin) */
+  const isLater = (z, t) => !!z.level && z.until !== null && t >= z.until && t < z.until + 24 * HOUR, laterAt = (z, b, t) => b?.days[1] && isLater(z, t) && dayOf(b, t) === 1 ? Math.max(...b.days[1]) : 0;
   const plain = s => String(s ?? "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&rsquo;|&#0?39;/g, "'").replace(/\s+/g, " ").trim();
   function edges(names) {   // "7500-9500'" for the middle: where the bands meet, in feet. Bands by tree line have no heights
     const n = (plain(names?.middle).match(/\d[\d,]{3,}/g) ?? []).map(v => +v.replace(/,/g, "")).filter(v => v >= 1000 && v < 20000); return n.length === 2 && n[0] !== n[1] ? n.sort((a, b) => a - b) : null;
@@ -150,5 +152,5 @@ globalThis.hazard = (() => {
     }
     return out.sort((a, b) => a.from - b.from);
   }
-  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, plain, edges, bulletin, dayOf, meets, VALUES, matched, charted, readDepth, depthIn, depthsAt, modelDepth, piles, pack, loaded, slope, ground, periods, exposed, feels };
+  return { ASPECTS, BANDS, DANGER, KINDS, ZONES, product, centerOf, zones, zoneAt, levelAt, isLater, laterAt, plain, edges, bulletin, dayOf, meets, VALUES, matched, charted, readDepth, depthIn, depthsAt, modelDepth, piles, pack, loaded, slope, ground, periods, exposed, feels };
 })();

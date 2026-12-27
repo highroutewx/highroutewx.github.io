@@ -194,6 +194,8 @@ later.push(async () => {
   same([at(N, high), at(S, high), at(N, mid), at(E, mid), at(N, low)], [[3, "Wind Slab", 0], [0, "", 0], [0, "", 0], [2, "Wind Slab", 0], [0, "", 0]]);
   same([at(S, high, T + 20 * H), at(S, mid, T + 20 * H), at(N, high, T + 40 * H)], [[2, "", 1], [0, "", 1], null]);   // the next day has levels only; after it there is no forecast, which is not a low danger
   same([Z.bulletin(z, p, center, z.until + 1), Z.bulletin(zones[1], null, null, T), Z.bulletin(z, null, null, T).days[0]], [null, null, [3, 3, 3]]);
+  const later = (days, t) => Z.laterAt(z, days, t), only = Z.bulletin(z, { ...p, danger: [p.danger[0]] }, center, T);   // on the map: tomorrow's highest level once today's forecast ends, for one day
+  same([Z.isLater(z, T), Z.isLater(z, z.until), Z.isLater(z, z.until + 24 * H), Z.isLater(zones[1], T + 20 * H)], [false, true, false, false]); same([later(b, z.until - 1), later(b, z.until), later(b, z.until + 23 * H), later(b, z.until + 24 * H), later(only, z.until), later(null, z.until)], [0, 2, 2, 0, 0, 0]);
   const unknownBands = Z.bulletin(z, p, null, T); same(Z.meets(unknownBands, [{ aspect: N, h: 100 }], T).level, 3); same([[N, true], [E, true], [N, false]].map(([aspect, wooded]) => Z.meets(unknownBands, [{ aspect, h: 1800, wooded }], T).level), [0, 2, 3]);   // in the trees is not above the tree line
   same([at(N, 5450 / 3.28084), at(N, 5350 / 3.28084)].map(m => m[0]), [3, 0]); same(Z.meets(b, [{ aspect: N, h: mid, wooded: true }], T).level, 0);   // bands without heights: the highest that fits
   // A 35 degree slope that faces east and ends on a flat at x = 100, cells of 15 m
