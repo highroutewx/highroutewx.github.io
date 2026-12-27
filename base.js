@@ -131,6 +131,13 @@ const slopeKey = colorKey("slopekey", "Slope", "Slope angle", slope.LEVELS.map((
 // ---- Avalanche runout (reaches.js), worked out by helpers beside the page, for one square of zoom 12 after the other: first what is nearest to the middle of the map
 map.createPane("runout").style.cssText = "z-index:286;pointer-events:none;opacity:.5";
 const runKey = colorKey("runkey", "Runout", "Smallest avalanche that could reach a place", reaches.COLORS.map((c, i) => ["D" + (i + 1), i ? `Size D${i + 1}` : "Size D1, and slopes that can release", c]));
+/** Squares that could not be worked out: said on the map while one is in view, as a blank there does not mean that nothing gets there */
+const missed = new Set(), runWarn = (() => { const c = L.control({ position: innerWidth > 760 ? "bottomright" : "topleft" }); c.onAdd = () => el("div", { id: "runwarn", hidden: true, role: "status" }); c.addTo(map); return c.getContainer() })();
+function warnRuns() {
+  let bad = false; if (missed.size && TOPS.runout.shown) { const b = map.getBounds(), n = 4096, a = map.project(b.getNorthWest(), 12).divideBy(256), c = map.project(b.getSouthEast(), 12).divideBy(256); bad = [...missed].some(k => { const [x, y] = k.split("/").map(Number); return y + 1 > a.y && y < c.y && [-n, 0, n].some(o => x + o + 1 > a.x && x + o < c.x) }) }
+  if (runWarn.hidden === !bad) return; runWarn.textContent = bad ? "Runout could not be worked out for part of this map. Blank does not mean safe." : ""; runWarn.hidden = !bad;
+}
+map.on("moveend", warnRuns);
 const reached = new Map(), queued = []; let runners = null, busy = 0, runId = 0; const running = new Map();
 function hire() {
   if (runners) return; const fail = why => { for (const job of running.values()) job.no(Error(why)); running.clear(); busy = 0; runners?.forEach(w => w.terminate()); runners = null; next() };
@@ -143,7 +150,7 @@ function next() {
 }
 function reachIn(x, y) {
   const k = x + "/" + y; let had = reached.get(k); if (had) { reached.delete(k); reached.set(k, had); return had }
-  had = new Promise((ok, no) => queued.push({ x, y, ok, no })); had.catch(() => { if (reached.get(k) === had) reached.delete(k) }); reached.set(k, had); if (reached.size > 60) reached.delete(reached.keys().next().value); next(); return had;
+  had = new Promise((ok, no) => queued.push({ x, y, ok, no })); had.then(() => { if (missed.delete(k)) warnRuns() }, () => { if (reached.get(k) === had) reached.delete(k); missed.add(k); warnRuns() }); reached.set(k, had); if (reached.size > 60) reached.delete(reached.keys().next().value); next(); return had;
 }
 const Runs = L.GridLayer.extend({ createTile(at, done) {
   const px = devicePixelRatio > 1 ? 512 : 256, c = el("canvas", { width: px, height: px }), n = 2 ** at.z, x = (at.x % n + n) % n, f = 2 ** (at.z - 12);
@@ -163,11 +170,11 @@ const TOPS = {
   features: { text: " Roads and names", from: 0, make: unit => featureLayer("features", unit), failed: "Roads and names could not be loaded.", credit: '<a href="https://openfreemap.org">OpenFreeMap</a> © <a href="https://www.openmaptiles.org/">OpenMapTiles</a>, data from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' },
   contours: { text: " Contour lines", from: 10, make: unit => featureLayer.contours("contours", unit), failed: "Contour lines could not be loaded.", credit: 'Heights: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md">Terrain Tiles</a>' } };
 for (const [k, t] of Object.entries(TOPS)) { t.box = el("input", { type: "checkbox", checked: set[k], onchange() { set[k] = t.box.checked; keep(); top(k) } }); t.note = el("p", { className: "soft", role: "status" }); t.row = el("div", { className: "row" }, el("label", {}, t.box, t.text), t.note) }
-function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null } }
+function off(t) { if (t.shown) { t.shown.remove(); map.attributionControl.removeAttribution(t.credit); t.shown = null; warnRuns() } }
 async function top(k) {
   const t = TOPS[k], unit = t.soft ? "" : t.always ? pictures() ? "trails" : "roads " + set.base : set.meters ? "m" : "ft", on = () => set[k] && (t.always || pictures()) && map.getZoom() >= t.from, mine = t.asked = (t.asked ?? 0) + 1; t.row.hidden = !t.always && !pictures(); t.note.textContent = ""; if (t.soft) { t.note.textContent = set[k] && !on() ? t.soft : ""; t.key.hidden = !on() } else if (t.always) t.box.nextSibling.textContent = pictures() ? " Trails" : t.text;
   if (!on() || t.unit !== unit) off(t); if (!on()) return; const size = map.getSize().toString(); if (!t.shown && !t.always && t.size !== size) { t.unit = null; t.size = size }   // one that was away while the window changed keeps its old size: made anew
-  try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit); closed() } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
+  try { if (t.unit !== unit) { if (!t.always) await drawing(); const layer = await t.make(unit); if (mine !== t.asked) return; t.layer = layer; t.unit = unit } if (on() && !t.shown) { t.shown = t.layer.addTo(map); map.attributionControl.addAttribution(t.credit); closed(); warnRuns() } } catch { if (mine === t.asked && on()) t.note.textContent = t.failed }
 }
 // Over pictures: the names of closed trails and tracks in view go to features.js, which leaves those out of its own
 let closing = 0;
