@@ -2,8 +2,10 @@
 // the base map. Much of it is the same as in Snow Stake. The window for it is in kept.js. Works in the page and in Node
 globalThis.offline = (() => {
   const HOME = "https://highroutewx.github.io/", CDN = "https://cdn.jsdelivr.net/npm/";
-  const SHELL = ["index.html", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "backup.js", "unpack.js", "fronts.js", "drift.js", "hazard.js", "runout.js", "reaches.js", "water.js", "sun.js", "zone.js", "slope.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
+  const SHELL = ["index.html", "load.js", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "backup.js", "unpack.js", "fronts.js", "drift.js", "hazard.js", "runout.js", "reaches.js", "water.js", "sun.js", "zone.js", "slope.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
   const FONT = CDN + "@fontsource-variable/figtree@5.2.10/files/figtree-latin-wght-normal.woff2";
+
+  const PHOTOS = Array.from({ length: 8 }, (_, i) => `load-${i + 1}.webp`);   // of the loading screen (load.js), downloaded once: a photo that changes needs another name
 
   // ---- The app, and whether it has a connection. Asked again at most every 2 seconds
   const app = globalThis.HighRouteApp?.kept ? globalThis.HighRouteApp : null; let read = 0, last = null;
@@ -69,6 +71,6 @@ globalThis.offline = (() => {
   const weigh = sets => sets.reduce((t, s) => t + Math.min(s.files.length * (s.name === "map-base" ? 150e3 : s.name.includes("terrain") ? s.name.includes("-r-") ? 130e3 : 65e3 : s.name.includes("-r-") ? 12e3 : 35e3), s.most), 0) / 1e6;
 
   // What the app downloads by itself: the page, and for each route its forecast, avalanche forecasts and warnings, every few hours. routes: { id: { live: [addresses], still: [addresses that never change] } }
-  const plan = (routes, wifi) => ({ sets: [{ name: "page", wifi: false, hours: 12, whole: true, files: [...SHELL.map(f => HOME + f), FONT] }, ...Object.entries(routes).map(([id, r]) => ({ name: "trip-" + id, wifi, hours: 5, files: r.live, still: r.still }))] });
-  return { app, state, off, from, heard, plan, far, region, strip, thin, weigh, points, sheets, SHELL, HOME, TERRAIN };
+  const plan = (routes, wifi) => ({ sets: [{ name: "page", wifi: false, hours: 12, whole: true, files: [...SHELL.map(f => HOME + f), FONT], still: PHOTOS.map(f => HOME + f) }, ...Object.entries(routes).map(([id, r]) => ({ name: "trip-" + id, wifi, hours: 5, files: r.live, still: r.still }))] });
+  return { app, state, off, from, heard, plan, far, region, strip, thin, weigh, points, sheets, SHELL, PHOTOS, HOME, TERRAIN };
 })();
