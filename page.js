@@ -256,7 +256,7 @@ async function showSky(t) {
   if (mine !== sky.round || sky.now !== q || !live("satellite")) return;
   p.setOpacity(p.wanted); if (sky.front && sky.front !== p) sky.front.setOpacity(0); sky.old.forEach(o => o.remove()); sky.old = []; sky.front = p;
 }
-const ready = t => Promise.all([live("radar") ? shot(t).ready : null, live("satellite") && skyTime(t) ? skyShot(skyTime(t)).ready : null]);
+const ready = t => Promise.all([live("radar") && rayTime(t) ? shot(rayTime(t)).ready : null, live("satellite") && skyTime(t) ? skyShot(skyTime(t)).ready : null]);
 
 // ---- Radar loop. The newest picture loads first, the others when the loop is played or moved
 let times = [], at = 0, shots = new Map(), area = null, cover = null, playing = 0, round = 0;
@@ -264,17 +264,20 @@ const clock = t => new Date(t).toLocaleTimeString([], { hour: "numeric", minute:
 function clearShots() { round++; for (const p of shots.values()) p.remove(); shots = new Map() }
 function shot(t) { let p = shots.get(t); if (!p) { p = shaded(area, W.iso(t)); shots.set(t, p); const mine = round; p.ready.catch(() => { if (mine === round && shots.get(t) === p) { p.remove(); shots.delete(t) } }) } return p }
 let front = null;
+/** The radar goes back about 3 hours. In a longer loop, which goes by the satellite's times, it is there for the last part */
+let rays = [];
+const long = () => live("satellite") && set.hours > 3, rayTime = t => { if (!long()) return t; const q = rays.reduce((a, b) => Math.abs(b - t) < Math.abs(a - t) ? b : a, 0); return Math.abs(q - t) <= 8 * MINUTE ? q : 0 };
 async function show(i) {
   at = i; const t = times[i], mine = round; if (!t) return;
   $("slide").value = i; const ago = Math.round((Date.now() - t) / MINUTE);
-  const past = `${ago < 60 ? "" : Math.floor(ago / 60) + " h "}${ago % 60} min ago`; $("time").replaceChildren(clock(t), el("small", { textContent: past }), ...(live("radar") && live("satellite") && skyTime(t) ? [el("small", { className: "own", textContent: `Satellite ${clock(skyTime(t))}` })] : [])); $("slide").setAttribute("aria-valuetext", `${clock(t)}, ${past}`);
+  const past = `${ago < 60 ? "" : Math.floor(ago / 60) + " h "}${ago % 60} min ago`; $("time").replaceChildren(clock(t), el("small", { textContent: past }), ...(live("radar") && live("satellite") && skyTime(t) ? [el("small", { className: "own", textContent: !rayTime(t) ? "No radar this far back" : rayTime(t) !== t ? `Radar ${clock(rayTime(t))}` : `Satellite ${clock(skyTime(t))}` })] : [])); $("slide").setAttribute("aria-valuetext", `${clock(t)}, ${past}`);
   if (live("satellite")) showSky(t); if (!live("radar")) return;
-  const p = shot(t);
+  const ray = rayTime(t); if (!ray) { front?.setOpacity(0); front = null; old.forEach(q => q.remove()); old = []; return } const p = shot(ray);
   try { await p.ready } catch { if (mine === round && at === i) trouble("radar", WHAT.radar); return }
   if (mine !== round || at !== i || !live("radar")) return;
   if (front && front !== p) front.setOpacity(0);
   if (old.length) { old.forEach(q => q.remove()); old = [] }
-  p.setOpacity(p.wanted); front = p; trouble("radar", Date.now() - times.at(-1) > 45 * MINUTE ? "The radar is not up to date." : "");
+  p.setOpacity(p.wanted); front = p; trouble("radar", Date.now() - (long() ? rays : times).at(-1) > 45 * MINUTE ? "The radar is not up to date." : "");
 }
 let old = [];   // the picture from before the map moved: stays until the new one is there
 function redraw() {
@@ -282,17 +285,17 @@ function redraw() {
   old.forEach(q => q.remove()); old = [];
   if (front) { old = [front]; for (const [t, p] of shots) if (p === front) shots.delete(t) }
   front = null; clearShots(); area = view(); if (live("satellite")) clearSky(); if (!live("radar")) { show(at); if (playing) load(); return }
-  const was = cover, c = picture(W.uncovered(set.kind, area, W.iso(times.at(-1))), area, "cover", .28); cover = c;
+  const was = cover, c = picture(W.uncovered(set.kind, area, W.iso(long() ? rays.at(-1) ?? times.at(-1) : times.at(-1))), area, "cover", .28); cover = c;
   c.ready.then(() => c.setOpacity(c.wanted)).catch(() => { }).finally(() => was?.remove());
   show(at); if (playing) load();
 }
 async function radarTimes() {
   if (!looping()) return;
-  const kind = set.kind, look = set.sky, lead = live("radar"), changed = () => kind !== set.kind || look !== set.sky || lead !== live("radar") || !looping();
+  const kind = set.kind, look = set.sky, hours = set.hours, rain = live("radar"), lead = rain && !long(), changed = () => kind !== set.kind || look !== set.sky || hours !== set.hours || rain !== live("radar") || lead !== (live("radar") && !long()) || !looping();
   try {
-    const [xml] = await Promise.all([lead ? fetched(W.times.radar(kind), "text") : null, skyTimes()]); if (changed()) return;
-    const all = lead ? W.readTimes(xml) : sky.times; if (!all.length) { if (lead) throw Error("no times"); return }
-    const end = at >= times.length - 1, was = times[at], next = W.frames(all, set.hours);
+    const [xml] = await Promise.all([rain ? fetched(W.times.radar(kind), "text") : null, skyTimes()]); if (changed()) return; if (rain) { rays = W.readTimes(xml); if (!rays.length) trouble("radar", WHAT.radar) }
+    const all = lead ? rays : sky.times; if (!all.length) { if (lead) throw Error("no times"); return }
+    const end = at >= times.length - 1, was = times[at], next = W.frames(all, set.hours, long() ? 25 : 11); if (rain && !lead && rays.at(-1) > next.at(-1)) next.push(rays.at(-1));   // the newest radar, which is ahead of the satellite
     if (next.join() === times.join() && area) { if (live("satellite")) showSky(times[at]); return }
     times = next; $("slide").max = times.length - 1; at = end || !times.includes(was) ? times.length - 1 : times.indexOf(was);
     redraw();
@@ -307,7 +310,7 @@ function step() {
     const next = (at + 1) % times.length, mine = round, p = times[next] && ready(times[next]);
     if (p) await Promise.race([p.catch(() => { }), new Promise(r => setTimeout(r, 6000))]);
     if (!playing) return; if (mine === round) show(next); step();
-  }, at === times.length - 1 ? 1300 : 420);
+  }, at === times.length - 1 ? 1300 : times.length > 11 ? 220 : 420);
 }
 $("play").onclick = () => { if (playing) return stop(); if (!times.length) return; step(); icon(); load() };
 $("back").onclick = () => { stop(); show(Math.max(0, at - 1)) }; $("next").onclick = () => { stop(); show(Math.min(times.length - 1, at + 1)) };
@@ -438,6 +441,20 @@ function stream(s) {
 // ---- Warnings at a point
 const BAR = ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"], day = t => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 let tap = 0;
+/** { list, failed }: each country answers apart, and a failure is said, as it must never look like "no warnings" */
+async function warningsAt(lat, lng) {
+  const url = W.atPoint(lat, lng), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
+  const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
+  return { list: W.sorted([...(a.value ?? []), ...(c.value ?? [])]), failed: failed.length ? `${failed.join(" and ")} warnings could not be loaded. Try again.` : "" };
+}
+function warningBox(w, open, moved) {
+  const words = el("details", { className: "alert", open }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.from > Date.now() ? "From " + day(w.from) + ". " : ""}${w.until ? "Until " + day(w.until) + ". " : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t })));
+  words.style.setProperty("--c", BAR[w.hard]); words.ontoggle = moved; return words;
+}
+/** The warnings for a spot's forecast, as soon as they are there. Empty when there are none */
+function warnedHere(lat, lng, moved = () => { }) {
+  const box = el("div", { className: "warned" }); hold(`warned ${lat.toFixed(3)} ${lng.toFixed(3)}`, async () => { const got = await warningsAt(lat, lng); if (got.failed) setTimeout(() => held.delete(`warned ${lat.toFixed(3)} ${lng.toFixed(3)}`)); return got }).then(({ list, failed }) => { box.replaceChildren(...list.map(w => warningBox(w, false, moved)), ...(failed ? [el("p", { className: "soft", textContent: failed })] : [])); moved() }); return box;
+}
 // Whether a tap is on a color of the pictures: then its popup opens at once. Anywhere else it opens only if there turns out to be something to say
 function onColor({ x, y }) {
   const c = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d", { willReadFrequently: true });
@@ -451,18 +468,11 @@ map.on("mouseout", () => { hoverAt = null; pointing(false) });
 map.on("click", async e => {
   const mine = ++tap; if (set.mode !== "now") return;
   const { lat, lng } = e.latlng.wrap(), avy = live("avalanche") ? shared.avalanche(lat, lng, () => p?.update()) : null; let p = null; if (!live("warnings")) { if (avy) p = popup(e.latlng, el("div", { className: "pop" }, avy), .6); return }
-  const body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" })), url = W.atPoint(lat, lng);
+  const body = el("div", { className: "pop" }, el("h2", { textContent: "Warnings here" }), el("p", { textContent: "Loading…" }));
   if (avy) body.prepend(avy); if (avy || onColor(e.containerPoint)) p = popup(e.latlng, body, avy ? .6 : .5);
-  const us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
-  const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), list = mine !== tap ? [] : W.sorted([...(a.value ?? []), ...(c.value ?? [])]), parts = [];
-  if (mine !== tap) return;
-  for (const w of list) {
-    const words = el("details", { className: "alert", open: list.length === 1 }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.from > Date.now() ? "From " + day(w.from) + ". " : ""}${w.until ? "Until " + day(w.until) + ". " : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t })));
-    words.style.setProperty("--c", BAR[w.hard]); words.ontoggle = () => p?.update(); parts.push(words);
-  }
-  const failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
-  if (failed.length) parts.push(el("p", { className: "soft", textContent: `${failed.join(" and ")} warnings could not be loaded. Try again.` })); else if (!list.length && !p) return; else if (!list.length) parts.push(el("p", { textContent: "No warnings at this spot." }));
-  body.replaceChildren(...(avy ? [avy] : []), ...(avy && !list.length && !failed.length ? [] : [el("h2", { textContent: "Warnings here" })]), ...parts); p ? p.update() : p = popup(e.latlng, body);
+  const { list, failed } = await warningsAt(lat, lng); if (mine !== tap) return; const parts = list.map(w => warningBox(w, list.length === 1, () => p?.update()));
+  if (failed) parts.push(el("p", { className: "soft", textContent: failed })); else if (!list.length && !p) return; else if (!list.length) parts.push(el("p", { textContent: "No warnings at this spot." }));
+  body.replaceChildren(...(avy ? [avy] : []), ...(avy && !list.length && !failed ? [] : [el("h2", { textContent: "Warnings here" })]), ...parts); p ? p.update() : p = popup(e.latlng, body);
 });
 
 // ---- Color keys
@@ -488,14 +498,14 @@ function choice(id, options, key, then) {
 const newRadar = () => { radarKey(); times = []; area = null; radarTimes() };
 const newUnits = () => { radarKey(); skyKey(); recentKey(); depthKey(); drawReports(); map.closePopup(); document.dispatchEvent(new Event("units")) };
 choice("unit", [[false, "°F, mph"], [true, "°C, km/h"]], "metric", newUnits); choice("highs", [[false, "Feet"], [true, "Meters"]], "meters", newUnits); choice("falls", [[false, "Inches"], [true, "cm, mm"]], "cm", newUnits);
-choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); choice("span", [[1, "1 h"], [3, "3 h"]], "hours", newRadar);
+choice("kind", [["type", "Type"], ["rate", "Rate"]], "kind", newRadar); const spans = () => { if (!live("satellite") && set.hours > 3) set.hours = 3; choice("span", (live("satellite") ? [1, 3, 6, 12, 24] : [1, 3]).map(h => [h, h + " h"]), "hours", newRadar) }; spans();
 const longer = () => choice("long", LONG[set.what].map(h => [h, h + " h"]), set.what, recent);
 choice("what", [["rain", "Rain"], ["snow", "Snow"], ["hail", "Hail"]], "what", () => { longer(); recent() }); longer();
 function skyKey() {
   $("skylist").replaceChildren(...(chilled() ? [el("span", { textContent: "Cloud tops" }), ...[-32, -42, -52, -62, -72].map(t => el("span", {}, swatch(`rgb(${W.topColor(t).slice(0, 3).map(Math.round)})`), String(set.metric ? t : Math.round(t * 1.8 + 32)))), el("span", { textContent: set.metric ? "°C" : "°F" })] : [["#8fc0f5", "Low cloud or fog at night"], ["#f0a040", "City lights"]].map(([c, t]) => el("span", {}, swatch(c), t))));
 }
 // What the loop shows has changed: the radar, the satellite, both or neither
-function loopPanel() { $("radar").hidden = !looping(); $("kind").hidden = $("radarkey").hidden = !live("radar"); $("skykey").hidden = !live("satellite") }
+function loopPanel() { spans(); $("radar").hidden = !looping(); $("kind").hidden = $("radarkey").hidden = !live("radar"); $("skykey").hidden = !live("satellite") }
 function loop() {
   loopPanel(); if (!looping()) stop();
   if (!live("radar")) { clearShots(); old.forEach(q => q.remove()); old = []; front?.remove(); front = null; cover?.remove(); cover = null; trouble("radar") }
