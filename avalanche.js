@@ -61,7 +61,7 @@ async function whereIs(lat, lon) {
   if (!best) return null; if (best.miles < .5) return "Near " + best.name; const far = best.miles * (set.metric ? 1.609344 : 1), way = (Math.atan2((lon - best.lo) * wide, lat - best.la) / rad + 360) % 360;
   return `${Math.max(1, Math.round(far))} ${set.metric ? "km" : "mi"} ${H.ASPECTS[Math.round(way / 45) % 8].replace(/north|south|east|west/g, w => w[0].toUpperCase())} of ${best.name}`;
 }
-const coordinates = (lat, lon) => `${Math.abs(lat).toFixed(3)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(3)}° ${lon < 0 ? "W" : "E"}`, spotName = (lat, lon) => whereIs(lat, lon).catch(() => null).then(n => n ?? coordinates(lat, lon));
-Object.assign(shared, { zones, bulletin, avalanche: block, avalancheHere: (lat, lon) => canadian(lat, lon) || !!(list && H.zoneAt(list, lat, lon)), chip, spotName, drawAvalanche: draw }); draw();
+const coordinates = (lat, lon) => `${Math.abs(lat).toFixed(3)}° ${lat < 0 ? "S" : "N"}, ${Math.abs(lon).toFixed(3)}° ${lon < 0 ? "W" : "E"}`, called = new Map(), calls = (lat, lon, name) => called.set(lat.toFixed(4) + "," + lon.toFixed(4), name), spotName = async (lat, lon) => called.get((+lat).toFixed(4) + "," + (+lon).toFixed(4)) ?? whereIs(lat, lon).catch(() => null).then(n => n ?? coordinates(lat, lon));
+Object.assign(shared, { zones, bulletin, avalanche: block, avalancheHere: (lat, lon) => canadian(lat, lon) || !!(list && H.zoneAt(list, lat, lon)), chip, spotName, calls, drawAvalanche: draw }); draw();
 $("ahavy").onclick = () => $("layers").querySelector("[data-k=avalanche]").click();
 })();

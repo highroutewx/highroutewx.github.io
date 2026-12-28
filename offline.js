@@ -2,7 +2,7 @@
 // the base map. Much of it is the same as in Snow Stake. The window for it is in kept.js. Works in the page and in Node
 globalThis.offline = (() => {
   const HOME = "https://highroutewx.github.io/", CDN = "https://cdn.jsdelivr.net/npm/";
-  const SHELL = ["index.html", "load.js", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "backup.js", "unpack.js", "fronts.js", "drift.js", "hazard.js", "runout.js", "reaches.js", "water.js", "sun.js", "zone.js", "slope.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
+  const SHELL = ["index.html", "load.js", "offline.js", "weather.js", "gauges.js", "air.js", "forecast.js", "backup.js", "unpack.js", "fronts.js", "drift.js", "hazard.js", "runout.js", "reaches.js", "water.js", "sun.js", "zone.js", "slope.js", "page.js", "base.js", "ahead.js", "avalanche.js", "detail.js", "find.js", "trails.js", "trip.js", "planner.js", "sync.js", "syncing.js", "kept.js", "features.js", "leaflet/leaflet.js", "leaflet/leaflet.css", "borders.json", "rivers.json", "icon.svg"];
   const FONT = CDN + "@fontsource-variable/figtree@5.2.10/files/figtree-latin-wght-normal.woff2";
 
   const PHOTOS = Array.from({ length: 8 }, (_, i) => `load-${i + 1}.webp`);   // of the loading screen (load.js), downloaded once: a photo that changes needs another name
