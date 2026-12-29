@@ -93,6 +93,11 @@ check("the route opens", opened); time.sleep(5); look("route"); online = page(WO
 page("document.querySelector('#trip .keeping button').click()", True); begun = time.time()
 check("the route is saved", until(f"(()=>{{const s={KEPT};return s.doing===null&&['trip-trial1','map-base','map-roads-r-trial1','map-terrain-r-trial1'].every(n=>s.sets[n]?.at&&!s.sets[n].trouble)}})()", 240), f"{time.time()-begun:.0f} s {page('HighRouteApp.kept()')}")
 time.sleep(4); check("Android asks about notifications", tap("Allow"), front()); time.sleep(2); look("saved"); print(page("document.querySelector('#trip .keeping').textContent"))
+check("the forecasts around it are kept", until(f"!!{KEPT}.sets['near-trial1']?.at", 60), str(page("HighRouteApp.kept()")))
+page("openSpot(39.6403,-106.3742)"); check("a spot to keep opens", until("!!document.querySelector('#detail .days')", 40))
+page("[...document.querySelectorAll('#detail button')].find(b=>b.textContent==='Save for offline').click()", True)
+check("the spot is kept", until(f"!!Object.entries({KEPT}.sets).find(([k])=>k.startsWith('spot-'))?.[1].at", 60), str(page("HighRouteApp.kept()"))); look("spot-kept"); page("document.getElementById('detail').close()")
+NEAR = "(async()=>{const r=forecast.readSpot(await %s,Date.now());return JSON.stringify([r.height,r.hours[12].t,r.hours[12].temp])})()"; live = json.loads(page(NEAR % "fetched(forecast.spot(39.70,-105.70))"))
 check("a job is planned", APP in shell("dumpsys jobscheduler") and "KeepJob" in shell("dumpsys jobscheduler"))
 page("document.querySelector('#trip .shut').click();document.getElementById('offopen').click()"); time.sleep(2); look("window")
 
@@ -182,6 +187,11 @@ WATER = "Some hazards may be missing: water levels at stream crossings could not
 check("nothing else of the route is missing", "could not be" not in page("document.getElementById('trip').textContent").replace(WATER, ""), page("document.getElementById('trip').textContent")[:600])
 told = lambda s: [t.split(" Wind may have loaded")[0] for t in json.loads(s)[1:] if t and t != WATER and not t.startswith("Blowing snow possible")]   # our estimate depends on which service gave the forecast
 check("the same hazards as with a connection", told(gone) == told(online), f"{online} {gone}")
+page("document.getElementById('offopen').click()"); time.sleep(1); look("offline-window"); page("[...document.querySelectorAll('#offliner button')].find(b=>b.textContent==='Open').click()")
+check("the kept spot opens", until("!!document.querySelector('#detail .days')", 20)); time.sleep(2); look("offline-spot"); said = str(page("document.getElementById('detail').textContent")); check("it says what it is from, and has its warnings", "Forecast from" in said and "worked out" not in said and "need a connection" not in said, said[:300])
+page("document.getElementById('detail').close();shared.spotForecast(L.latLng(39.70,-105.70))"); check("a spot near the route has a forecast", until("!!document.querySelector('.spotf table')", 20)); time.sleep(2); look("offline-near"); said = str(page("document.querySelector('.spotf').textContent")); check("it says how far away that is from", "worked out from saved places nearby" in said, said[:300])
+there = json.loads(page(NEAR % "shared.kept.nearby(39.70,-105.70)")); check("it is close to the live one", abs(there[0] - live[0]) < 200 and abs(there[2] - live[2]) < 7, f"{live} {there}"); page("map.closePopup()")
+page("shared.spotForecast(L.latLng(45,-100))"); check("a spot far away has none", until("/no saved forecast near/.test(document.querySelector('.spotf')?.textContent??'')", 20)); page("map.closePopup()"); page("map.setView([39.798,-105.777],13,{animate:false})"); time.sleep(3)
 check("with its contour lines", until("(()=>{const l=Object.values(map._layers).find(l=>l.getMaplibreMap);return !!l&&l.getMaplibreMap().queryRenderedFeatures({layers:['contour']}).length>5})()", 30))
 check("the kept map is drawn", page("document.querySelectorAll('#map canvas.maplibregl-canvas').length") == 1)
 got = page("""(async()=>{const work=`onmessage=async e=>postMessage(await Promise.all(e.data.map(u=>fetch(u).then(async r=>[r.status,(await r.arrayBuffer()).byteLength],()=>'fails'))))`,at=(z,x,y)=>`${z}/${x}/${y}`;
