@@ -14,6 +14,8 @@ def look(name):
     (out / f"{n:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True))
 def front(): return re.search(r"mCurrentFocus=(.*)", shell("dumpsys window")).group(1)
 def why():   # what Android says of the app: whether it runs, its crashes, and why it ended before
+    run = lambda c: subprocess.run(c, shell=True, capture_output=True, text=True, timeout=60); told = lambda c: (lambda r: r.stdout + r.stderr)(run(c))
+    print("the emulator:", told("adb devices; pgrep -af qemu | cut -c1-120; free -m; df -h / | tail -1; tail -40 emulator.log; sudo dmesg | grep -iE 'killed process|out of memory|segfault|qemu' | tail -8"), flush=True)
     return "\n".join(["pid: " + shell(f"pidof {APP}").strip(), shell("logcat -b crash -d -t 60"), shell(f"dumpsys activity exit-info {APP}")[:2500]])
 def page(js, gesture=False):
     for go in range(4):
