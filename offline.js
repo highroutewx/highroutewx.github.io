@@ -70,7 +70,40 @@ globalThis.offline = (() => {
   // Megabytes, roughly: from samples in Colorado and Vermont, December 2026
   const weigh = sets => sets.reduce((t, s) => t + Math.min(s.files.length * (s.name === "map-base" ? 150e3 : s.name.includes("terrain") ? s.name.includes("-r-") ? 130e3 : 65e3 : s.name.includes("-r-") ? 12e3 : 35e3), s.most), 0) / 1e6;
 
-  // What the app downloads by itself: the page, and for each route its forecast, avalanche forecasts and warnings, every few hours. routes: { id: { live: [addresses], still: [addresses that never change] } }
-  const plan = (routes, wifi) => ({ sets: [{ name: "page", wifi: false, hours: 12, whole: true, files: [...SHELL.map(f => HOME + f), FONT], still: PHOTOS.map(f => HOME + f) }, ...Object.entries(routes).map(([id, r]) => ({ name: "trip-" + id, wifi, hours: 5, files: r.live, still: r.still }))] });
-  return { app, state, off, from, heard, plan, far, region, strip, thin, weigh, points, sheets, SHELL, PHOTOS, HOME, TERRAIN };
+  // ---- Forecasts for spots that are not on a route
+  const RAD = Math.PI / 180, apart = (a, b) => Math.hypot((b[1] - a[1]) * Math.cos((a[0] + b[0]) / 2 * RAD), b[0] - a[0]) * RAD * 6371;   // km
+  // Places all around a route's line, up to 20 km from it: as close together as 36 places allow, for the service's sake. Always the same ones for the same line
+  function area(line, most = 36) {
+    const some = line.filter((_, i) => i % Math.ceil(line.length / 300) === 0 || i === line.length - 1), ys = some.map(p => p[0]), xs = some.map(p => p[1]);
+    for (let far = 20, step = 6; ; step < 12 ? step *= 1.1 : far > 6 ? far *= .8 : step *= 1.1) {
+      const dy = step / 111.2, dx = dy / Math.cos((Math.min(...ys) + Math.max(...ys)) / 2 * RAD), my = far / 111.2, mx = my * dx / dy, out = [];
+      for (let j = Math.ceil((Math.min(...ys) - my) / dy); j * dy <= Math.max(...ys) + my && out.length <= most; j++) for (let i = Math.ceil((Math.min(...xs) - mx) / dx); i * dx <= Math.max(...xs) + mx; i++) { const p = [j * dy, i * dx]; if (some.some(q => apart(p, q) <= far)) out.push(p) }
+      if (out.length <= most) return out.map(([lat, lon]) => ({ lat, lon, h: null }));
+    }
+  }
+  const areaOf = line => forecast.along(area(line), 3, 10);
+  const keyOf = (lat, lon) => [lat, lon].map(v => String(Math.round(v * 1e4)).replace("-", "m")).join("-");   // names a saved spot's set
+  // The places of kept forecasts nearest to a spot: { url, i: which of its places, km }. None past 12 km, where the weather is another
+  function nearest(urls, lat, lon, most = 3) {
+    const all = urls.flatMap(url => { const q = new URL(url).searchParams, [a, b] = ["latitude", "longitude"].map(k => (q.get(k) ?? "").split(",").map(Number)); return a.map((v, i) => ({ url, i, km: apart([lat, lon], [v, b[i]]) })) }).filter(p => p.km <= 12).sort((a, b) => a.km - b.km);
+    return all.filter(p => p.km <= all[0].km * 2.5 + 1).slice(0, most);
+  }
+  // One forecast from some near ones, the nearest counting most, in the form of the service's answer. near: [{ km, a: its answer }]. height: of the spot in meters, or null
+  const COLD = { 51: 71, 53: 71, 55: 73, 61: 71, 63: 73, 65: 75, 80: 85, 81: 85, 82: 86 }, WARM = { 71: 61, 73: 63, 75: 65, 77: 61, 85: 80, 86: 82 };
+  function blend(near, height) {
+    const all = near.map(({ km, a }) => ({ a, w: 1 / (km + .3) ** 2, at: new Map(a.hourly.time.map((t, i) => [t, i])) })), pick = ({ a: { hourly: H }, at }, k, t) => { const i = at.get(t); return H[k + "_ncep_nbm_conus"]?.[i] ?? H[k + "_best_match"]?.[i] ?? H[k]?.[i] ?? null };
+    const first = all[0], keys = [...new Set(Object.keys(first.a.hourly).map(k => k.replace(/_(ncep_nbm_conus|best_match)$/, "")))].filter(k => k !== "time"), time = first.a.hourly.time, hourly = { time };
+    for (const k of keys) hourly[k] = time.map(t => {
+      if (k === "weather_code" || k === "wind_direction_10m") return pick(first, k, t); let sum = 0, w = 0;
+      for (const s of all) { const v = pick(s, k, t); if (v === null) continue; sum += s.w * (v + (k === "temperature_2m" && height !== null && Number.isFinite(s.a.elevation) ? (s.a.elevation - height) * .0117 : 0)); w += s.w }   // 6.5 °C for each km of height
+      return w ? sum / w : null;
+    });
+    hourly.temperature_2m?.forEach((f, i) => { const c = hourly.weather_code?.[i]; if (f === null) return; if (f >= 38) { if (hourly.snowfall) hourly.snowfall[i] = 0; if (WARM[c]) hourly.weather_code[i] = WARM[c] } else if (f <= 30 && COLD[c]) hourly.weather_code[i] = COLD[c] });
+    return { elevation: height ?? first.a.elevation ?? null, hourly };
+  }
+
+  // What the app downloads by itself: the page, and for each route its forecast, avalanche forecasts and warnings, every few hours, and so for each spot. The forecasts around the routes come last and
+  // less often. routes: { id: { live: [addresses], still: [addresses that never change], line: [[lat, lon]] } }, spots: { key: { live } }
+  const plan = (routes, wifi, spots = {}) => ({ sets: [{ name: "page", wifi: false, hours: 12, whole: true, files: [...SHELL.map(f => HOME + f), FONT], still: PHOTOS.map(f => HOME + f) }, ...Object.entries(routes).map(([id, r]) => ({ name: "trip-" + id, wifi, hours: 5, files: r.live, still: r.still })), ...Object.entries(spots).map(([k, s]) => ({ name: "spot-" + k, wifi, hours: 5, files: s.live })), ...Object.entries(routes).filter(([, r]) => r.line?.length).map(([id, r]) => ({ name: "near-" + id, wifi, hours: 11, files: [areaOf(r.line)] }))] });
+  return { app, state, off, from, heard, plan, area, areaOf, keyOf, nearest, blend, far, region, strip, thin, weigh, points, sheets, SHELL, PHOTOS, HOME, TERRAIN };
 })();

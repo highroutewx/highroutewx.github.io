@@ -443,9 +443,9 @@ const BAR = ["#90b3a4", "#f2d94e", "#ffb02e", "#ff7a2f", "#ff4d4d"], day = t => 
 let tap = 0;
 /** { list, failed }: each country answers apart, and a failure is said, as it must never look like "no warnings" */
 async function warningsAt(lat, lng) {
-  const url = W.atPoint(lat, lng), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
-  const [a, c] = await Promise.allSettled([us, fetched(url.canada).then(x => W.readCanada(x))]), failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
-  return { list: W.sorted([...(a.value ?? []), ...(c.value ?? [])]), failed: failed.length ? `${failed.join(" and ")} warnings could not be loaded. Try again.` : "" };
+  const url = W.atPoint(lat, lng), us = fetch(url.us, { signal: AbortSignal.timeout(25000) }).then(async r => { if (r.status === 404 && offline.off()) return null; if (r.status === 400) { const a = await r.json(); if (/out of bounds/.test(a.detail)) return null; throw Error("400") } if (!r.ok) throw Error(r.status); return W.readUS(await r.json()) });   // null: not in the US
+  const [a, c] = await Promise.allSettled([us, lat > 41.5 ? fetched(url.canada).then(x => W.readCanada(x)) : []]), failed = [a.status === "rejected" && "US", c.status === "rejected" && "Canadian"].filter(Boolean);
+  return { list: W.sorted([...(a.value ?? []), ...(c.value ?? [])]), failed: failed.length ? offline.off() ? "Warnings for this spot need a connection." : `${failed.join(" and ")} warnings could not be loaded. Try again.` : "" };
 }
 function warningBox(w, open, moved) {
   const words = el("details", { className: "alert", open }, el("summary", { textContent: w.title }), el("small", { textContent: `${w.from > Date.now() ? "From " + day(w.from) + ". " : ""}${w.until ? "Until " + day(w.until) + ". " : ""}${w.by}` }), ...[w.headline, w.text, w.advice].filter(Boolean).map(t => el("p", { className: "words", textContent: t })));
