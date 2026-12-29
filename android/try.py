@@ -13,7 +13,17 @@ def look(name):
     global n; n += 1
     (out / f"{n:02d}-{name}.png").write_bytes(adb("exec-out", "screencap", "-p", raw=True))
 def front(): return re.search(r"mCurrentFocus=(.*)", shell("dumpsys window")).group(1)
+def why():   # what Android says of the app: whether it runs, its crashes, and why it ended before
+    return "\n".join(["pid: " + shell(f"pidof {APP}").strip(), shell("logcat -b crash -d -t 60"), shell(f"dumpsys activity exit-info {APP}")[:2500]])
 def page(js, gesture=False):
+    for go in range(4):
+        try: return ask(js, gesture)
+        except OSError as no:
+            print("no answer from the page:", no, "\n" + why(), flush=True)
+            if go == 3: raise
+            if not shell(f"pidof {APP}").strip(): check("the app still runs", False); start(); time.sleep(12)
+            time.sleep(4)
+def ask(js, gesture):
     pid = shell(f"pidof {APP}").strip()
     adb("forward", "tcp:9333", f"localabstract:webview_devtools_remote_{pid}")
     t = [t for t in json.load(urllib.request.urlopen("http://localhost:9333/json", timeout=20)) if t["type"] == "page"][0]
@@ -209,4 +219,4 @@ page("document.getElementById('offopen').click()"); time.sleep(1)
 page("(()=>{const b=[...document.querySelectorAll('#offliner button')].find(b=>b.textContent==='Delete offline data');b.click();b.click()})()"); time.sleep(5)
 check("offline data can be deleted", list(json.loads(page("HighRouteApp.kept()"))["sets"]) == ["page"], shell(f"run-as {APP} ls no_backup/keep"))
 shell("input keyevent 3"); time.sleep(2); shell("input swipe 500 1800 500 400"); time.sleep(3); look("icon")
-print("problems:", bad); sys.exit(bool(bad))
+crash = shell("logcat -b crash -d"); check("the app never crashed", APP not in crash, crash[:1500]); print("problems:", bad); sys.exit(bool(bad))
